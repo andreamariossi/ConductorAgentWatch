@@ -99,6 +99,21 @@ struct AgentCompactCard: View {
 
     // Weekly progress (0…1) and label
     private var weeklyFraction: Double {
+        // 1. If live weekly limits are available, prioritize server-truth
+        switch agent {
+        case .claude:
+            if store.claudeLimitsState.isLive, let window = store.claudeLimits?.sevenDay {
+                return min(1.0, max(0.0, window.utilization / 100.0))
+            }
+        case .codex:
+            if let window = store.codexLimits?.sevenDay {
+                return min(1.0, max(0.0, window.utilization / 100.0))
+            }
+        case .antigravity:
+            break
+        }
+
+        // 2. Fall back to local estimate
         guard let s = agentSnapshot else { return 0 }
         let limit = store.settings.tokenLimit(for: agent, observedMaxBlockTokens: s.maxBlockTokens)
         let cutoff = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? Date()
