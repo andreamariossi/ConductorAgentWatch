@@ -260,10 +260,24 @@ actor CodexScanner {
                                     var windows: [LimitWindow] = []
                                     if let pri = rl.primary {
                                         let resets = pri.resets_at.map { Date(timeIntervalSince1970: $0) }
+                                        let label: String
+                                        if let mins = pri.window_minutes {
+                                            if mins >= 10080 {
+                                                label = "7-day limit"
+                                            } else if mins >= 1440 {
+                                                label = "\(mins / 1440)-day limit"
+                                            } else if mins >= 60 {
+                                                label = "\(mins / 60)-hour session"
+                                            } else {
+                                                label = "\(mins)-min limit"
+                                            }
+                                        } else {
+                                            label = "5-hour session"
+                                        }
                                         windows.append(LimitWindow(
                                             key: "five_hour",
-                                            label: "5-hour session",
-                                            utilization: (pri.used_percent ?? 0) * 100.0,
+                                            label: label,
+                                            utilization: pri.used_percent ?? 0,
                                             resetsAt: resets
                                         ))
                                     }
@@ -272,7 +286,7 @@ actor CodexScanner {
                                         windows.append(LimitWindow(
                                             key: "seven_day",
                                             label: "7-day limit",
-                                            utilization: (sec.used_percent ?? 0) * 100.0,
+                                            utilization: sec.used_percent ?? 0,
                                             resetsAt: resets
                                         ))
                                     }
