@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Unified Dashboard tab: shows dynamic usage metrics and visual gauges
-/// for the selected AI agent.
+/// Unified Dashboard tab: merged Hero + Limit Headroom rings at top,
+/// compact above-the-fold 2×2 summary grid, and 30-day model distribution below.
 struct DashboardView: View {
     @EnvironmentObject private var store: UsageStore
 
@@ -33,10 +33,8 @@ struct DashboardView: View {
 
     private var dashboardContent: some View {
         ScrollView {
-            VStack(spacing: 16) {
-                heroCard
-                fiveHourStrip
-                limitHeadroomCard
+            VStack(spacing: 14) {
+                heroQuotaCard
                 statGrid
                 modelUsageCard
             }
@@ -44,221 +42,188 @@ struct DashboardView: View {
         }
     }
 
-    // MARK: - Hero
+    // MARK: - Merged Hero + Limit Headroom Card
 
-    private var heroCard: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Usage Dashboard")
-                    .font(.firaCode(20, weight: .bold))
-                    .foregroundStyle(store.selectedAgent.textGradient)
-                Text("Real-time monitoring of your \(store.selectedAgent.rawValue) API usage")
-                    .font(.firaCode(11))
-                    .foregroundStyle(Color.neutral400)
-            }
-
-            let uResult = store.fiveHourUtilization() ?? (value: 0.0, isLive: false)
-            ProgressRing(
-                percentage: uResult.value,
-                ringGradient: uResult.isLive ? UsageStatus(percentage: uResult.value).gradient : store.selectedAgent.ringGradient,
-                centerLabel: uResult.isLive ? "LIMIT USED" : "SESSION USED",
-                bigText: "",
-                subtitle: store.sessionTimeLeft.map { "⏱ \($0) left" } ?? "no active session",
-                diameter: 180
-            )
-            .frame(maxWidth: .infinity)
-            .help("Session Ring:\n• Shows live rate-limit utilization when available, otherwise estimates usage from your active 5-hour block vs your configured \(store.selectedAgent.rawValue) plan limit.")
-
-            keyMetricsRow
-
-            if case .estimated(let reason) = store.limitsState {
-                let hint = (store.selectedAgent == .claude && reason.contains("401"))
-                    ? "Live limits unavailable: \(reason) — run `claude /login` in terminal, then Refresh."
-                    : "Live limits unavailable: \(reason)"
-                Text(hint)
-                    .font(.firaCode(10))
-                    .foregroundStyle(store.selectedAgent.primaryColor)
-            }
+    private var agentPlanLabel: String {
+        switch store.selectedAgent {
+        case .claude:      return store.planDisplayName
+        case .codex:       return "ChatGPT / Codex"
+        case .antigravity: return "Google AI Pro"
         }
-        .warmCard(padding: 20)
     }
 
-    private var keyMetricsRow: some View {
-        HStack(alignment: .top, spacing: 12) {
-            metric(
-                value: Format.tokens(store.activeBlockTokens),
-                label: "Tokens Used",
-                sub: "current 5h block"
-            )
-            metric(
-                value: Format.cost(store.snapshot?.todayCost ?? 0),
-                label: "Cost Today",
-                sub: "\(Format.tokens(store.snapshot?.todayTokens ?? 0)) tokens"
-            )
-            if store.limitsState.isLive, let fiveHour = store.limits?.fiveHour {
-                let left = max(0, 100 - fiveHour.utilization)
-                metric(value: "\(Int(left.rounded()))%", label: "5h Limit Left", sub: "live")
+    private var weeklyUtilization: (value: Double, subtitle: String, isLive: Bool) {
+        if store.limitsState.isLive, let sevenDay = store.limits?.sevenDay {
+            let sub: String
+            if let resetsAt = sevenDay.resetsAt, resetsAt.timeIntervalSinceNow > 0 {
+                sub = "resets in \(Format.duration(resetsAt.timeIntervalSinceNow))"
             } else {
-                metric(
-                    value: store.sessionTimeLeft ?? "—",
-                    label: "Session Left",
-                    sub: store.sessionTimeLeft == nil ? "no active session" : "until reset"
-                )
+                sub = "7-day live"
             }
+            return (sevenDay.utilization, sub, true)
         }
+
+        // Local 7-day fallback estimate
+        let totals = store.weekTotals
+        let weeklyLimit = max(store.localTokenLimit, 1) * 7
+        let pct = min(100.0, Double(totals.tokens) / Double(weeklyLimit) * 100.0)
+        return (pct, "7d est.", false)
     }
 
-    private func metric(value: String, label: String, sub: String) -> some View {
-        VStack(spacing: 4) {
-            Text(value)
-                .font(.firaCode(20, weight: .bold))
-                .foregroundStyle(Color.neutral100)
-            Text(label)
-                .font(.firaCode(11))
-                .foregroundStyle(Color.neutral400)
-            Text(sub)
-                .font(.firaCode(10))
-                .foregroundStyle(Color.neutral500)
-                .multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity)
-    }
+    private var heroQuotaCard: some View {
+        let sessionResult = store.fiveHourUtilization() ?? (value: 0.0, isLive: false)
+        let sessionSub: String = {
+            if store.limitsState.isLive, let resetsAt = store.limits?.fiveHour?.resetsAt, resetsAt.timeIntervalSinceNow > 0 {
+                return "resets in \(Format.duration(resetsAt.timeIntervalSinceNow))"
+            }
+            return store.sessionTimeLeft.map { "\($0) left" } ?? "no active session"
+        }()
+        let weekly = weeklyUtilization
 
-    // MARK: - 5-hour strip
-
-    private var fiveHourStrip: some View {
-        HStack(spacing: 12) {
-            HStack(spacing: 12) {
-                GradientIconTile(systemName: "clock", colors: GradientIconTile.fiveHour)
+        return VStack(alignment: .leading, spacing: 14) {
+            // Header + LIVE/EST pill
+            HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("5-Hour Block")
-                        .font(.firaCode(13, weight: .bold))
-                        .foregroundStyle(Color.neutral100)
-                    Text(store.sessionTimeLeft.map { "Resets in \($0)" } ?? "No active session")
+                    Text("\(store.selectedAgent.rawValue) · \(agentPlanLabel)")
+                        .font(.firaCode(15, weight: .bold))
+                        .foregroundStyle(store.selectedAgent.textGradient)
+                    Text("Active 5h block & 7d quota")
                         .font(.firaCode(10))
                         .foregroundStyle(Color.neutral400)
                 }
-            }
-            Spacer()
-            if let block = store.snapshot?.activeBlock {
-                HStack(alignment: .top, spacing: 18) {
-                    StatFigure(value: Format.tokens(block.totalTokens), label: "Tokens")
-                    StatFigure(
-                        value: block.burnRate.map { "\(Format.tokens(Int($0.tokensPerMinute)))/min" } ?? "--",
-                        label: "Burn Rate"
-                    )
-                    StatFigure(
-                        value: block.projection(now: Date()).map { Format.cost($0.projectedCost) } ?? "--",
-                        label: "Projected Cost"
-                    )
-                }
-            }
-        }
-        .warmCard()
-    }
-
-    // MARK: - Limit Headroom
-
-    private var limitHeadroomCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Limit Headroom")
-                    .font(.firaCode(13, weight: .bold))
-                    .foregroundStyle(Color.neutral100)
                 Spacer()
                 ThemedPill(
-                    text: store.limitsState.isLive ? "live" : "estimated",
+                    text: store.limitsState.isLive ? "LIVE API" : "ESTIMATED",
                     color: store.limitsState.isLive ? .safeFrom : store.selectedAgent.primaryColor
                 )
             }
-            .help("Limit Headroom:\n• Displays server-reported rate-limit windows for \(store.selectedAgent.rawValue) when available, or falls back to local estimation.")
 
-            HStack(alignment: .top, spacing: 8) {
-                if store.limitsState.isLive, let limits = store.limits {
-                    if let fiveHour = limits.fiveHour {
-                        UtilizationRing(label: fiveHour.label, utilization: fiveHour.utilization,
-                                        resetsAt: fiveHour.resetsAt, isLive: true)
-                        .help("Limit Headroom:\n• How it's calculated: This queries Anthropic's servers in real-time to see what they report as your rate limit status.\n• What it represents: The server's decision to allow or block your requests.")
-                    }
-                    if let sevenDay = limits.sevenDay {
-                        UtilizationRing(label: sevenDay.label, utilization: sevenDay.utilization,
-                                        resetsAt: sevenDay.resetsAt, isLive: true)
-                        .help("Weekly limits: This queries Anthropic's servers in real-time for your accumulated 7-day rate limit usage.")
-                    }
-                    if let modelWeekly = limits.modelSpecificWeekly {
-                        UtilizationRing(label: modelWeekly.label, utilization: modelWeekly.utilization,
-                                        resetsAt: modelWeekly.resetsAt, isLive: true)
-                    }
-                } else if let estimated = store.estimatedFiveHourWindow {
-                    UtilizationRing(label: estimated.label, utilization: estimated.utilization,
-                                    resetsAt: estimated.resetsAt, isLive: false)
-                    .help("Estimated Session: Estimated from your local active block token count vs plan limit.")
-                    VStack(spacing: 6) {
-                        Text(store.selectedAgent == .antigravity ? "No live limit window for Antigravity" : "Weekly limits need the live endpoint")
-                            .font(.firaCode(10))
-                            .foregroundStyle(Color.neutral400)
-                            .multilineTextAlignment(.center)
-                        Text(store.selectedAgent == .antigravity ? "Estimating from conversation history" : "Estimate uses plan limit: \(Format.tokens(store.localTokenLimit)) tokens")
-                            .font(.firaCode(10))
-                            .foregroundStyle(Color.neutral500)
-                            .multilineTextAlignment(.center)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 18)
+            // Side-by-side 5h Session & 7d Weekly rings
+            HStack(spacing: 12) {
+                compactRing(
+                    percentage: sessionResult.value,
+                    gradient: sessionResult.isLive ? UsageStatus(percentage: sessionResult.value).gradient : store.selectedAgent.ringGradient,
+                    label: "5h Session",
+                    subtitle: sessionSub
+                )
+                .help("5-hour rate limit utilization (server-truth when live, otherwise estimated vs \(Format.tokens(store.localTokenLimit)) token limit).")
+
+                compactRing(
+                    percentage: weekly.value,
+                    gradient: weekly.isLive
+                        ? UsageStatus(percentage: weekly.value).gradient
+                        : LinearGradient(colors: [Color(hex: 0xA855F7), Color(hex: 0x6366F1)], startPoint: .leading, endPoint: .trailing),
+                    label: weekly.isLive ? "7d Weekly" : "7d Est.",
+                    subtitle: weekly.subtitle
+                )
+                .help("7-day quota utilization across all models.")
+
+                if store.limitsState.isLive, let modelWeekly = store.limits?.modelSpecificWeekly {
+                    let sub = modelWeekly.resetsAt.flatMap { $0.timeIntervalSinceNow > 0 ? "in \(Format.duration($0.timeIntervalSinceNow))" : nil } ?? "model cap"
+                    compactRing(
+                        percentage: modelWeekly.utilization,
+                        gradient: UsageStatus(percentage: modelWeekly.utilization).gradient,
+                        label: modelWeekly.label,
+                        subtitle: sub
+                    )
                 }
             }
+            .frame(maxWidth: .infinity)
 
+            // Integrated pacing & active block burn strip
             if let prediction = store.sessionPrediction {
                 let warns = prediction.contains("hit") || prediction.contains("reached")
                 HStack(spacing: 8) {
                     Image(systemName: warns ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                         .foregroundStyle(warns ? Color.warnFrom : Color.safeFrom)
                     Text(prediction)
-                        .font(.firaCode(11))
+                        .font(.firaCode(10))
                         .foregroundStyle(Color.neutral300)
+                        .lineLimit(2)
+                    Spacer(minLength: 4)
+                    if let rate = store.snapshot?.activeBlock?.burnRate, rate.tokensPerMinute > 0 {
+                        Text("\(Format.tokens(Int(rate.tokensPerMinute)))/m")
+                            .font(.firaCode(10, weight: .semibold))
+                            .foregroundStyle(Color.neutral400)
+                    }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(10)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
                 .background(Color.neutral800.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
             }
-        }
-        .warmCard()
-    }
 
-    // MARK: - 2x2 stat grid
-
-    private var statGrid: some View {
-        let columns = [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)]
-        return LazyVGrid(columns: columns, spacing: 16) {
-            currentPlanCard
-            burnRateCard
-            todayCard
-            thisWeekCard
-        }
-    }
-
-    private var planProgress: (label: String, value: String, fraction: Double, gradient: LinearGradient) {
-        if let uResult = store.fiveHourUtilization() {
-            let label = uResult.isLive ? "5h limit used" : "Session token usage"
-            return (label, "\(Int(uResult.value.rounded()))%", uResult.value / 100.0, UsageStatus(percentage: uResult.value).gradient)
-        }
-        return ("No active session", "0%", 0.0, store.selectedAgent.ringGradient)
-    }
-
-    private var currentPlanCard: some View {
-        let progress = planProgress
-        return VStack(alignment: .leading, spacing: 12) {
-            cardHeader(
-                tile: GradientIconTile(systemName: "checkmark.shield",
-                                       colors: GradientIconTile.today),
-                title: store.selectedAgent == .claude ? store.planDisplayName : "Standard", subtitle: "Current Plan"
-            )
-            VStack(spacing: 8) {
-                StatRow(label: progress.label, value: progress.value)
-                ThemedProgressBar(value: progress.fraction, tint: progress.gradient, height: 8)
+            if case .estimated(let reason) = store.limitsState {
+                let hint = (store.selectedAgent == .claude && reason.contains("401"))
+                    ? "Live limits unavailable (401) — run `claude /login` in terminal, then Refresh."
+                    : "Live limits unavailable: \(reason)"
+                Text(hint)
+                    .font(.firaCode(10))
+                    .foregroundStyle(store.selectedAgent == .claude && reason.contains("401") ? Color.warnFrom : store.selectedAgent.primaryColor)
             }
         }
-        .warmCard()
+        .warmCard(padding: 16)
+    }
+
+    private func compactRing(
+        percentage: Double,
+        gradient: LinearGradient,
+        label: String,
+        subtitle: String
+    ) -> some View {
+        VStack(spacing: 6) {
+            ZStack {
+                Circle()
+                    .stroke(Color.white.opacity(0.10), lineWidth: 8)
+                Circle()
+                    .trim(from: 0, to: min(max(percentage, 0), 100) / 100)
+                    .stroke(gradient, style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                VStack(spacing: 1) {
+                    Text("\(Int(percentage.rounded()))%")
+                        .font(.firaCode(22, weight: .bold))
+                        .foregroundStyle(Color.neutral100)
+                    Text(label)
+                        .font(.firaCode(9, weight: .medium))
+                        .foregroundStyle(Color.neutral400)
+                        .lineLimit(1)
+                }
+            }
+            .frame(width: 112, height: 112)
+
+            Text(subtitle)
+                .font(.firaCode(10))
+                .foregroundStyle(Color.neutral400)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    // MARK: - Compact 2x2 Summary Grid (Above the Fold)
+
+    private var statGrid: some View {
+        let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+        return LazyVGrid(columns: columns, spacing: 12) {
+            todayCard
+            burnRateCard
+            thisWeekCard
+            topModelCard
+        }
+    }
+
+    private var todayCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            cardHeader(
+                tile: GradientIconTile(systemName: "chart.line.uptrend.xyaxis",
+                                       colors: GradientIconTile.today, size: 32),
+                title: "Today", subtitle: "\(store.todayModelCount) model\(store.todayModelCount == 1 ? "" : "s")"
+            )
+            VStack(spacing: 5) {
+                StatRow(label: "Cost", value: Format.cost(store.snapshot?.todayCost ?? 0))
+                StatRow(label: "Tokens", value: Format.tokens(store.snapshot?.todayTokens ?? 0))
+                StatRow(label: "5h Block", value: Format.tokens(store.activeBlockTokens))
+            }
+        }
+        .warmCard(padding: 14)
     }
 
     private var burnRateCard: some View {
@@ -268,74 +233,80 @@ struct DashboardView: View {
         let badge: (String, Color) = pctPerHour >= 30
             ? ("High Usage", .critFrom)
             : pctPerHour >= 15 ? ("Moderate Usage", .warnFrom) : ("Normal Usage", .safeFrom)
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 8) {
             cardHeader(
-                tile: GradientIconTile(systemName: "flame", colors: GradientIconTile.burnRate),
-                title: Format.tokens(rate), subtitle: "Tokens/Hour"
+                tile: GradientIconTile(systemName: "flame", colors: GradientIconTile.burnRate, size: 32),
+                title: Format.tokens(rate), subtitle: "Tokens / Hour"
             )
-            VStack(spacing: 8) {
-                StatRow(label: "Depletion",
-                        value: store.sessionTimeLeft.map { "\($0) left" } ?? "No session")
+            VStack(spacing: 6) {
+                StatRow(label: "Window",
+                        value: store.sessionTimeLeft.map { "\($0) left" } ?? "Idle")
                 Text(badge.0)
                     .font(.firaCode(10, weight: .semibold))
                     .foregroundStyle(badge.1)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 5)
+                    .padding(.vertical, 4)
                     .background(badge.1.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))
             }
         }
-        .warmCard()
-    }
-
-    private var todayCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            cardHeader(
-                tile: GradientIconTile(systemName: "chart.line.uptrend.xyaxis",
-                                       colors: GradientIconTile.today),
-                title: "Today", subtitle: "Usage Summary"
-            )
-            VStack(spacing: 8) {
-                StatRow(label: "Tokens", value: Format.tokens(store.snapshot?.todayTokens ?? 0))
-                StatRow(label: "Cost", value: Format.cost(store.snapshot?.todayCost ?? 0))
-                StatRow(label: "Models", value: "\(store.todayModelCount)")
-            }
-        }
-        .warmCard()
+        .warmCard(padding: 14)
     }
 
     private var thisWeekCard: some View {
         let totals = store.weekTotals
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 8) {
             cardHeader(
-                tile: GradientIconTile(systemName: "calendar", colors: GradientIconTile.week),
+                tile: GradientIconTile(systemName: "calendar", colors: GradientIconTile.week, size: 32),
                 title: "This Week", subtitle: "7-Day Summary"
             )
-            VStack(spacing: 8) {
-                StatRow(label: "Total Cost", value: Format.cost(totals.cost))
-                StatRow(label: "Total Tokens", value: Format.tokens(totals.tokens))
-                StatRow(label: "Avg Daily", value: Format.cost(totals.cost / 7))
+            VStack(spacing: 5) {
+                StatRow(label: "Cost", value: Format.cost(totals.cost))
+                StatRow(label: "Tokens", value: Format.tokens(totals.tokens))
+                StatRow(label: "Avg / Day", value: Format.cost(totals.cost / 7))
             }
         }
-        .warmCard()
+        .warmCard(padding: 14)
+    }
+
+    private var topModelCard: some View {
+        let models = store.dashboardModelUsage
+        let total = max(1, models.reduce(0) { $0 + $1.tokens.total })
+        let top = models.first
+        let topPct = top.map { Double($0.tokens.total) / Double(total) * 100.0 } ?? 0
+        let projectedCost = store.snapshot?.activeBlock?.projection(now: Date()).map { Format.cost($0.projectedCost) } ?? "—"
+
+        return VStack(alignment: .leading, spacing: 8) {
+            cardHeader(
+                tile: GradientIconTile(systemName: "cpu", colors: GradientIconTile.fiveHour, size: 32),
+                title: "Top Model", subtitle: "30-Day Share"
+            )
+            VStack(spacing: 5) {
+                StatRow(label: "Model", value: top.map { Format.shortModelName($0.model) } ?? "—")
+                StatRow(label: "Share", value: top != nil ? String(format: "%.0f%%", topPct) : "—")
+                StatRow(label: "Block Proj.", value: projectedCost)
+            }
+        }
+        .warmCard(padding: 14)
     }
 
     private func cardHeader(tile: GradientIconTile, title: String, subtitle: String) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             tile
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 1) {
                 Text(title)
-                    .font(.firaCode(15, weight: .bold))
+                    .font(.firaCode(13, weight: .bold))
                     .foregroundStyle(Color.neutral100)
                     .lineLimit(1)
                 Text(subtitle)
-                    .font(.firaCode(11))
+                    .font(.firaCode(10))
                     .foregroundStyle(Color.neutral400)
+                    .lineLimit(1)
             }
             Spacer(minLength: 0)
         }
     }
 
-    // MARK: - Model usage
+    // MARK: - Model usage (30 days)
 
     private var modelUsageCard: some View {
         let models = store.dashboardModelUsage

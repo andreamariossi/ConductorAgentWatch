@@ -1,31 +1,74 @@
 import SwiftUI
 
 /// Overview tab — three compact terminal-style cards, one per agent.
+/// Clicking any card drills straight into that agent's Dashboard.
 struct OverviewView: View {
     @EnvironmentObject private var store: UsageStore
+    var onSelectAgent: ((AIAgent) -> Void)? = nil
+
+    enum FooterScope: String {
+        case today = "Today"
+        case all   = "All time"
+    }
+
+    @State private var footerScope: FooterScope = .today
 
     var body: some View {
         ScrollView {
             VStack(spacing: 10) {
-                AgentCompactCard(agent: .claude)
-                AgentCompactCard(agent: .codex)
-                AgentCompactCard(agent: .antigravity)
+                scopeBar
+                AgentCompactCard(agent: .claude, footerScope: footerScope, onTap: { onSelectAgent?(.claude) })
+                AgentCompactCard(agent: .codex, footerScope: footerScope, onTap: { onSelectAgent?(.codex) })
+                AgentCompactCard(agent: .antigravity, footerScope: footerScope, onTap: { onSelectAgent?(.antigravity) })
             }
             .padding(.bottom, 8)
         }
+    }
+
+    private var scopeBar: some View {
+        HStack {
+            Text("All agents · click a card to inspect")
+                .font(.firaCode(10))
+                .foregroundStyle(Color.neutral500)
+            Spacer()
+            Button {
+                footerScope = (footerScope == .today) ? .all : .today
+            } label: {
+                HStack(spacing: 4) {
+                    Text("Footer:")
+                        .foregroundStyle(Color.neutral400)
+                    Text(footerScope.rawValue)
+                        .foregroundStyle(Color(hex: 0x38BDF8))
+                        .fontWeight(.semibold)
+                    Image(systemName: "arrow.left.arrow.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(Color.neutral400)
+                }
+                .font(.firaCode(10))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                )
+            }
+            .buttonStyle(.plain)
+            .help("Toggle card footer totals between Today and All scanned history")
+        }
+        .padding(.horizontal, 2)
     }
 }
 
 // MARK: - Compact agent card
 
-/// A dark terminal-style card matching the reference design:
-/// [AgentName]  ● LIVE X.Xk tok/min
-/// Session   Xh Xm  XX%  [━━━━━━━━░░░]
-/// Weekly    Xh Xm  XX%  [━━━━░░░░░░]
-/// X ← Read+Y · Z tok  $A.BB/turn · N  $C.DD
 struct AgentCompactCard: View {
     let agent: AIAgent
+    let footerScope: OverviewView.FooterScope
+    var onTap: (() -> Void)? = nil
+
     @EnvironmentObject private var store: UsageStore
+    @State private var isHovered = false
 
     // MARK: - Computed data
 
@@ -45,9 +88,31 @@ struct AgentCompactCard: View {
         }
     }
 
+    private var needsIntervention: Bool {
+        store.activities.first(where: { $0.agent == agent })?.state == .interventionNeeded
+    }
+
+    private var sourceBadge: (text: String, color: Color) {
+        switch agent {
+        case .claude:
+            switch store.claudeLimitsState {
+            case .live:
+                return ("LIVE", .safeFrom)
+            case .estimated(let reason):
+                if reason.contains("401") {
+                    return ("LOGIN", .warnFrom)
+                }
+                return ("EST", Color(hex: 0x38BDF8))
+            }
+        case .codex:
+            return store.codexLimits != nil ? ("LIVE", .safeFrom) : ("EST", Color(hex: 0x38BDF8))
+        case .antigravity:
+            return ("EST", Color(hex: 0x38BDF8))
+        }
+    }
+
     // Session progress (0…1) and label
     private var sessionFraction: Double {
-        // 1. If live limits are available, prioritize server-truth utilization
         switch agent {
         case .claude:
             if store.claudeLimitsState.isLive, let window = store.claudeLimits?.fiveHour {
@@ -61,14 +126,12 @@ struct AgentCompactCard: View {
             break
         }
 
-        // 2. Fall back to local token count vs nominal plan limit
         guard let s = agentSnapshot, let block = s.activeBlock else { return 0 }
         let limit = store.settings.tokenLimit(for: agent, observedMaxBlockTokens: s.maxBlockTokens)
         return min(1.0, Double(block.totalTokens) / Double(max(limit, 1)))
     }
 
     private var sessionTimeLabel: String {
-        // Use live resetsAt if available
         switch agent {
         case .claude:
             if store.claudeLimitsState.isLive, let window = store.claudeLimits?.fiveHour, let resetsAt = window.resetsAt {
@@ -99,7 +162,6 @@ struct AgentCompactCard: View {
 
     // Weekly progress (0…1) and label
     private var weeklyFraction: Double {
-        // 1. If live weekly limits are available, prioritize server-truth
         switch agent {
         case .claude:
             if store.claudeLimitsState.isLive, let window = store.claudeLimits?.sevenDay {
@@ -113,7 +175,6 @@ struct AgentCompactCard: View {
             break
         }
 
-        // 2. Fall back to local estimate
         guard let s = agentSnapshot else { return 0 }
         let limit = store.settings.tokenLimit(for: agent, observedMaxBlockTokens: s.maxBlockTokens)
         let cutoff = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? Date()
@@ -123,18 +184,36 @@ struct AgentCompactCard: View {
     }
 
     private var weeklyLabel: String {
-        guard let s = agentSnapshot else { return "—" }
+        var resetPrefix: String? = nil
+        switch agent {
+        case .claude:
+            if store.claudeLimitsState.isLive, let resetsAt = store.claudeLimits?.sevenDay?.resetsAt {
+                let remaining = resetsAt.timeIntervalSinceNow
+                if remaining > 0 { resetPrefix = "resets in \(Format.duration(remaining))" }
+            }
+        case .codex:
+            if let resetsAt = store.codexLimits?.sevenDay?.resetsAt {
+                let remaining = resetsAt.timeIntervalSinceNow
+                if remaining > 0 { resetPrefix = "resets in \(Format.duration(remaining))" }
+            }
+        case .antigravity:
+            break
+        }
+
+        guard let s = agentSnapshot else { return resetPrefix ?? "—" }
         let cutoff = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? Date()
         let recent = s.daily.filter { $0.date >= cutoff }
-        let weeklyCost = recent.reduce(0) { $0 + $1.cost }
-        return Format.cost(weeklyCost)
+        let weeklyCost = Format.cost(recent.reduce(0) { $0 + $1.cost })
+        if let resetPrefix {
+            return "\(resetPrefix) · \(weeklyCost)"
+        }
+        return weeklyCost
     }
 
     private var weeklyPct: Int {
         Int((weeklyFraction * 100).rounded())
     }
 
-    // Burn rate (tok/min)
     private var burnRateLabel: String {
         guard let s = agentSnapshot, let block = s.activeBlock, let rate = block.burnRate else { return "—" }
         let tpm = rate.tokensPerMinute
@@ -145,18 +224,38 @@ struct AgentCompactCard: View {
         agentSnapshot?.activeBlock != nil
     }
 
-    // Bottom stats
-    private var inputLabel: String  { Format.tokens(agentSnap.inputTokens) }
-    private var outputLabel: String { Format.tokens(agentSnap.outputTokens) }
-    private var costLabel: String   { Format.cost(agentSnap.costUSD) }
+    // Footer stats (Today vs All time)
+    private var todayDaily: DailyUsage? {
+        guard let s = agentSnapshot else { return nil }
+        let cal = Calendar.current
+        return s.daily.first { cal.isDateInToday($0.date) }
+    }
+
+    private var footerStats: (input: String, output: String, cost: String, turns: Int) {
+        switch footerScope {
+        case .today:
+            let inTok = todayDaily?.tokens.input ?? 0
+            let outTok = todayDaily?.tokens.output ?? 0
+            let cost = agentSnapshot?.todayCost ?? 0
+            let cal = Calendar.current
+            let turns = agentSnapshot?.blocks
+                .filter { cal.isDateInToday($0.actualEndTime) || cal.isDateInToday($0.startTime) }
+                .reduce(0) { $0 + $1.entryCount } ?? 0
+            return (Format.tokens(inTok), Format.tokens(outTok), Format.cost(cost), turns)
+        case .all:
+            let turns = agentSnapshot?.blocks.reduce(0) { $0 + $1.entryCount } ?? 0
+            return (
+                Format.tokens(agentSnap.inputTokens),
+                Format.tokens(agentSnap.outputTokens),
+                Format.cost(agentSnap.costUSD),
+                turns
+            )
+        }
+    }
 
     private var costPerTurn: String {
         guard let s = agentSnapshot, let block = s.activeBlock, block.entryCount > 0 else { return "—" }
         return Format.cost(block.costUSD / Double(block.entryCount))
-    }
-
-    private var turnCount: Int {
-        agentSnapshot?.blocks.reduce(0) { $0 + $1.entryCount } ?? 0
     }
 
     // MARK: - Accent colour
@@ -166,44 +265,54 @@ struct AgentCompactCard: View {
     // MARK: - Body
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            headerRow
-            Divider().background(Color.neutral700.opacity(0.5))
-            progressRow(label: "Session",
-                        timeLabel: sessionTimeLabel,
-                        pct: sessionPct,
-                        fraction: sessionFraction,
-                        barColor: agent.sessionColor)
-            .help(agent == .antigravity
-                  ? "Session: Estimated from your local Antigravity conversation history."
-                  : "Session: This shows your 5-hour rate limit utilization. It represents the server's rate limit status (server-truth when live, otherwise estimated from your local active block vs plan limit).")
-            progressRow(label: "Weekly",
-                        timeLabel: weeklyLabel,
-                        pct: weeklyPct,
-                        fraction: weeklyFraction,
-                        barColor: agent.weeklyColor)
-            .help("Weekly: This shows your accumulated token usage and estimated cost over the last 7 days.")
-            Divider().background(Color.neutral700.opacity(0.5))
-            statsRow
+        Button {
+            onTap?()
+        } label: {
+            VStack(alignment: .leading, spacing: 9) {
+                headerRow
+                Divider().background(Color.neutral700.opacity(0.5))
+                progressRow(label: "Session",
+                            timeLabel: sessionTimeLabel,
+                            pct: sessionPct,
+                            fraction: sessionFraction,
+                            barColor: agent.sessionColor)
+                .help(agent == .antigravity
+                      ? "Session: Estimated from your local Antigravity conversation history."
+                      : "Session: 5-hour rate limit utilization (server-truth when LIVE, otherwise estimated from your local active block vs plan limit).")
+                progressRow(label: "Weekly",
+                            timeLabel: weeklyLabel,
+                            pct: weeklyPct,
+                            fraction: weeklyFraction,
+                            barColor: agent.weeklyColor)
+                .help("Weekly: 7-day rate limit utilization and accumulated cost over the last 7 days.")
+                Divider().background(Color.neutral700.opacity(0.5))
+                statsRow
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .background(Color(hex: 0x0D1117).opacity(isHovered ? 0.98 : 0.92))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(accent.opacity(isHovered ? 0.55 : 0.22), lineWidth: isHovered ? 1.5 : 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .shadow(color: accent.opacity(isHovered ? 0.22 : 0.12), radius: isHovered ? 12 : 10, x: 0, y: 4)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .background(Color(hex: 0x0D1117).opacity(0.92))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(accent.opacity(0.22), lineWidth: 1)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .shadow(color: accent.opacity(0.12), radius: 10, x: 0, y: 4)
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.15)) {
+                isHovered = hovering
+            }
+        }
     }
 
     // MARK: - Header row
 
     private var headerRow: some View {
-        HStack(alignment: .center, spacing: 10) {
-            // Agent name pill (black background, bold colored text)
+        HStack(alignment: .center, spacing: 8) {
+            // Agent name pill
             Text(agentDisplayName)
-                .font(.firaCode(16, weight: .bold))
+                .font(.firaCode(15, weight: .bold))
                 .foregroundStyle(accent)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
@@ -213,24 +322,58 @@ struct AgentCompactCard: View {
                         .stroke(accent.opacity(0.35), lineWidth: 1)
                 )
 
-            Spacer()
+            // Source trust pill (LIVE / EST / LOGIN)
+            let badge = sourceBadge
+            Text(badge.text)
+                .font(.firaCode(9, weight: .bold))
+                .foregroundStyle(badge.color)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(badge.color.opacity(0.15), in: RoundedRectangle(cornerRadius: 4))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 4)
+                        .stroke(badge.color.opacity(0.3), lineWidth: 1)
+                )
 
-            // LIVE badge + burn rate
+            // Inline intervention pill when waiting for user approval
+            if needsIntervention {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(Color.warnFrom)
+                        .frame(width: 6, height: 6)
+                    Text("Needs Input")
+                        .font(.firaCode(9, weight: .semibold))
+                        .foregroundStyle(Color.warnFrom)
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Color.warnFrom.opacity(0.18), in: RoundedRectangle(cornerRadius: 4))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 4)
+                        .stroke(Color.warnFrom.opacity(0.35), lineWidth: 1)
+                )
+            }
+
+            Spacer(minLength: 4)
+
+            // Activity dot + burn rate + drill-down chevron
             HStack(spacing: 5) {
                 Circle()
                     .fill(isLive ? Color.safeFrom : Color.neutral600)
-                    .frame(width: 7, height: 7)
+                    .frame(width: 6, height: 6)
                     .shadow(color: isLive ? Color.safeFrom.opacity(0.8) : .clear, radius: 3)
-                Text(isLive ? "LIVE" : "IDLE")
-                    .font(.firaCode(10, weight: .semibold))
-                    .foregroundStyle(isLive ? Color.safeFrom : Color.neutral500)
                 if burnRateLabel != "—" {
-                    Text("·")
-                        .foregroundStyle(Color.neutral600)
-                    Text("\(burnRateLabel) tok/min")
+                    Text("\(burnRateLabel)/m")
                         .font(.firaCode(10))
                         .foregroundStyle(Color.neutral300)
+                } else {
+                    Text(isLive ? "ACTIVE" : "IDLE")
+                        .font(.firaCode(10, weight: .medium))
+                        .foregroundStyle(isLive ? Color.safeFrom : Color.neutral500)
                 }
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(isHovered ? accent : Color.neutral600)
             }
         }
     }
@@ -257,15 +400,15 @@ struct AgentCompactCard: View {
                     .foregroundStyle(Color.neutral100)
                 Spacer()
                 Text(timeLabel)
-                    .font(.firaCode(11))
+                    .font(.firaCode(10))
                     .foregroundStyle(Color.neutral400)
+                    .lineLimit(1)
                 Text("\(pct)%")
                     .font(.firaCode(12, weight: .bold))
                     .foregroundStyle(Color.neutral100)
                     .frame(width: 36, alignment: .trailing)
             }
 
-            // Progress bar
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Capsule()
@@ -287,38 +430,32 @@ struct AgentCompactCard: View {
     // MARK: - Stats row
 
     private var statsRow: some View {
-        HStack(spacing: 0) {
-            // Input / output tokens
-            statChip(
-                icon: "↓",
-                value: inputLabel,
-                iconColor: Color(hex: 0x6FA8DC)
-            )
-            Text("·").font(.firaCode(11)).foregroundStyle(Color.neutral600).padding(.horizontal, 4)
-            statChip(
-                icon: "↑",
-                value: outputLabel,
-                iconColor: Color(hex: 0xA855F7)
-            )
+        let stats = footerStats
+        return HStack(spacing: 0) {
+            Text(footerScope == .today ? "TODAY:" : "ALL:")
+                .font(.firaCode(9, weight: .bold))
+                .foregroundStyle(Color.neutral500)
+                .padding(.trailing, 5)
 
+            statChip(icon: "↓", value: stats.input, iconColor: Color(hex: 0x6FA8DC))
+            Text("·").font(.firaCode(11)).foregroundStyle(Color.neutral600).padding(.horizontal, 4)
+            statChip(icon: "↑", value: stats.output, iconColor: Color(hex: 0xA855F7))
             Text("·").font(.firaCode(11)).foregroundStyle(Color.neutral600).padding(.horizontal, 4)
 
-            // Total cost (Format.cost already includes "$")
-            Text(costLabel)
+            Text(stats.cost)
                 .font(.firaCode(11, weight: .medium))
                 .foregroundStyle(Color(hex: 0xF8A55A))
 
-            if costPerTurn != "—" {
+            if footerScope == .today && costPerTurn != "—" {
                 Text("·").font(.firaCode(11)).foregroundStyle(Color.neutral600).padding(.horizontal, 4)
-                Text("\(costPerTurn)/turn")
+                Text("\(costPerTurn)/t")
                     .font(.firaCode(10))
                     .foregroundStyle(Color.neutral500)
             }
 
             Spacer()
 
-            // Turn / session count
-            Text("\(turnCount)")
+            Text("\(stats.turns)")
                 .font(.firaCode(11, weight: .semibold))
                 .foregroundStyle(Color.neutral300)
             Text("turns")
