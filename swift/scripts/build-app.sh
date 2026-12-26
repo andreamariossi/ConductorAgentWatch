@@ -4,6 +4,11 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+# Prefer full Xcode toolchain when installed (CommandLineTools lacks SwiftUIMacros).
+if [ -z "${DEVELOPER_DIR:-}" ] && [ -d "/Applications/Xcode.app/Contents/Developer" ]; then
+	export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
+fi
+
 swift build -c release --arch arm64
 BIN_DIR="$(swift build -c release --arch arm64 --show-bin-path)"
 BIN_PATH="$BIN_DIR/ConductorAgentWatch"

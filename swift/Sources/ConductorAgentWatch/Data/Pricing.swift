@@ -18,6 +18,9 @@ struct ModelPrice {
 enum PricingTable {
     static let prices: [String: ModelPrice] = [
         "claude-fable-5": ModelPrice(input: 1e-05, output: 5e-05, cacheCreation: 1.25e-05, cacheRead: 1e-06),
+        "claude-opus-5": ModelPrice(input: 5e-06, output: 2.5e-05, cacheCreation: 6.25e-06, cacheRead: 5e-07),
+        "claude-sonnet-5": ModelPrice(input: 3e-06, output: 1.5e-05, cacheCreation: 3.75e-06, cacheRead: 3e-07),
+        "claude-haiku-5": ModelPrice(input: 1e-06, output: 5e-06, cacheCreation: 1.25e-06, cacheRead: 1e-07),
         "claude-opus-4-8": ModelPrice(input: 5e-06, output: 2.5e-05, cacheCreation: 6.25e-06, cacheRead: 5e-07),
         "claude-opus-4-7": ModelPrice(input: 5e-06, output: 2.5e-05, cacheCreation: 6.25e-06, cacheRead: 5e-07),
         "claude-opus-4-6": ModelPrice(input: 5e-06, output: 2.5e-05, cacheCreation: 6.25e-06, cacheRead: 5e-07),
@@ -36,11 +39,13 @@ enum PricingTable {
         "claude-3-haiku": ModelPrice(input: 2.5e-07, output: 1.25e-06, cacheCreation: 3e-07, cacheRead: 3e-08),
         
         // Gemini Models
+        "gemini-3.5-pro": ModelPrice(input: 1.25e-06, output: 1e-05, cacheCreation: 0, cacheRead: 0),
         "gemini-3.5-flash": ModelPrice(input: 7.5e-08, output: 3e-07, cacheCreation: 0, cacheRead: 0),
         "gemini-2.5-pro": ModelPrice(input: 1.25e-06, output: 1e-05, cacheCreation: 0, cacheRead: 0),
         "gemini-2.5-flash": ModelPrice(input: 7.5e-08, output: 3e-07, cacheCreation: 0, cacheRead: 0),
 
         // OpenAI Models
+        "gpt-5.6": ModelPrice(input: 2.5e-06, output: 1e-05, cacheCreation: 0, cacheRead: 0),
         "gpt-5.5": ModelPrice(input: 2.5e-06, output: 1e-05, cacheCreation: 0, cacheRead: 0),
         "gpt-5.4": ModelPrice(input: 2.5e-06, output: 1e-05, cacheCreation: 0, cacheRead: 0),
         "gpt-4o": ModelPrice(input: 2.5e-06, output: 1e-05, cacheCreation: 0, cacheRead: 0),
