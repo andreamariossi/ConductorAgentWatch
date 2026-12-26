@@ -152,6 +152,7 @@ struct RootView: View {
             .onHover { hoverQuit = $0 }
             .help("Hide Widget")
         }
+        .background(WindowDragArea())
     }
 
     // MARK: - Contextual Agent Picker
@@ -310,5 +311,19 @@ struct RootView: View {
         let mins = elapsed / 60
         if mins < 60 { return "\(mins)m ago" }
         return "\(mins / 60)h ago"
+    }
+}
+
+/// Transparent AppKit view that initiates native window dragging on mouseDown,
+/// making the custom header reliably draggable on macOS even inside an NSPanel.
+private struct WindowDragArea: NSViewRepresentable {
+    func makeNSView(context: Context) -> DragNSView { DragNSView() }
+    func updateNSView(_ nsView: DragNSView, context: Context) {}
+
+    final class DragNSView: NSView {
+        override var mouseDownCanMoveWindow: Bool { true }
+        override func mouseDown(with event: NSEvent) {
+            window?.performDrag(with: event)
+        }
     }
 }

@@ -1,9 +1,12 @@
+import Combine
 import SwiftUI
 
 /// Unified Dashboard tab: merged Hero + Limit Headroom rings at top,
 /// compact above-the-fold 2×2 summary grid, and 30-day model distribution below.
 struct DashboardView: View {
     @EnvironmentObject private var store: UsageStore
+    @State private var now = Date()
+    private let clock = Timer.publish(every: 15, on: .main, in: .common).autoconnect()
 
     var body: some View {
         Group {
@@ -40,6 +43,7 @@ struct DashboardView: View {
             }
             .padding(.bottom, 8)
         }
+        .onReceive(clock) { now = $0 }
     }
 
     // MARK: - Merged Hero + Limit Headroom Card
@@ -55,8 +59,9 @@ struct DashboardView: View {
     private var weeklyUtilization: (value: Double, subtitle: String, isLive: Bool) {
         if store.limitsState.isLive, let sevenDay = store.limits?.sevenDay {
             let sub: String
-            if let resetsAt = sevenDay.resetsAt, resetsAt.timeIntervalSinceNow > 0 {
-                sub = "resets in \(Format.duration(resetsAt.timeIntervalSinceNow))"
+            if let resetsAt = sevenDay.resetsAt {
+                let remaining = resetsAt.timeIntervalSince(now)
+                sub = remaining > 0 ? "resets in \(Format.duration(remaining))" : "resetting…"
             } else {
                 sub = "7-day live"
             }
@@ -73,10 +78,15 @@ struct DashboardView: View {
     private var heroQuotaCard: some View {
         let sessionResult = store.fiveHourUtilization() ?? (value: 0.0, isLive: false)
         let sessionSub: String = {
-            if store.limitsState.isLive, let resetsAt = store.limits?.fiveHour?.resetsAt, resetsAt.timeIntervalSinceNow > 0 {
-                return "resets in \(Format.duration(resetsAt.timeIntervalSinceNow))"
+            if store.limitsState.isLive, let resetsAt = store.limits?.fiveHour?.resetsAt {
+                let remaining = resetsAt.timeIntervalSince(now)
+                return remaining > 0 ? "resets in \(Format.duration(remaining))" : "resetting…"
             }
-            return store.sessionTimeLeft.map { "\($0) left" } ?? "no active session"
+            if let block = store.snapshot?.activeBlock {
+                let remaining = block.endTime.timeIntervalSince(now)
+                return remaining > 0 ? "\(Format.duration(remaining)) left" : "resetting…"
+            }
+            return "no active session"
         }()
         let weekly = weeklyUtilization
 

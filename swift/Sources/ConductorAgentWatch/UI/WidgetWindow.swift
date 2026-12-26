@@ -26,6 +26,7 @@ class WidgetWindow: NSPanel, NSWindowDelegate {
         self.backgroundColor = .clear
         self.level = .normal
         self.collectionBehavior = [.canJoinAllSpaces, .ignoresCycle]
+        self.isMovable = true
         self.isMovableByWindowBackground = true
         self.hasShadow = true
         self.delegate = self
@@ -33,14 +34,21 @@ class WidgetWindow: NSPanel, NSWindowDelegate {
         // Hide standard window decorations but keep resizability
         self.titlebarAppearsTransparent = true
         self.titleVisibility = .hidden
+        self.standardWindowButton(.closeButton)?.isHidden = true
+        self.standardWindowButton(.miniaturizeButton)?.isHidden = true
+        self.standardWindowButton(.zoomButton)?.isHidden = true
         
         let controller = NSHostingController(
             rootView: RootView().environmentObject(store)
         )
         self.contentViewController = controller
         
-        // Position at the bottom-right of the screen
-        if let screen = NSScreen.main {
+        // Restore saved position if on-screen, otherwise bottom-right of main screen
+        if let savedX = store.settings.widgetX,
+           let savedY = store.settings.widgetY,
+           NSScreen.screens.contains(where: { $0.visibleFrame.intersects(NSRect(x: savedX, y: savedY, width: initialWidth, height: initialHeight)) }) {
+            self.setFrameOrigin(NSPoint(x: savedX, y: savedY))
+        } else if let screen = NSScreen.main {
             let screenRect = screen.visibleFrame
             let x = screenRect.origin.x + screenRect.size.width - initialWidth - 40
             let y = screenRect.origin.y + 40
@@ -86,6 +94,18 @@ class WidgetWindow: NSPanel, NSWindowDelegate {
         var s = store.settings
         s.widgetWidth = size.width
         s.widgetHeight = size.height
+        store.updateSettings(s)
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        let origin = self.frame.origin
+        if let sx = store.settings.widgetX, let sy = store.settings.widgetY,
+           abs(sx - origin.x) <= 1 && abs(sy - origin.y) <= 1 {
+            return
+        }
+        var s = store.settings
+        s.widgetX = origin.x
+        s.widgetY = origin.y
         store.updateSettings(s)
     }
     

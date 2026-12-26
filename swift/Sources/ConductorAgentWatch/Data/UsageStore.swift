@@ -246,15 +246,38 @@ final class UsageStore: ObservableObject {
                     }
                 }
             } catch let error as LimitsError {
-                self.claudeLimitsState = .estimated(reason: error.description)
+                // Keep showing recently fetched live limits on transient 429 / network errors
+                // instead of snapping the gauge and timer to a divergent local estimate.
+                let hasFreshLiveCache: Bool = {
+                    guard let cached = self.claudeLimits else { return false }
+                    let age = Date().timeIntervalSince(cached.fetchedAt)
+                    if age > 30 * 60 { return false }
+                    if let resetsAt = cached.fiveHour?.resetsAt, resetsAt <= Date() { return false }
+                    return true
+                }()
+
                 switch error {
-                case .unauthorized: self.limitsBackoffUntil = Date().addingTimeInterval(15 * 60)
-                case .rateLimited: self.limitsBackoffUntil = Date().addingTimeInterval(10 * 60)
-                case .noCredentials: self.limitsBackoffUntil = Date().addingTimeInterval(10 * 60)
-                default: self.limitsBackoffUntil = Date().addingTimeInterval(5 * 60)
+                case .unauthorized:
+                    self.claudeLimitsState = .estimated(reason: error.description)
+                    self.limitsBackoffUntil = Date().addingTimeInterval(15 * 60)
+                case .rateLimited:
+                    if !hasFreshLiveCache {
+                        self.claudeLimitsState = .estimated(reason: error.description)
+                    }
+                    self.limitsBackoffUntil = Date().addingTimeInterval(10 * 60)
+                case .noCredentials:
+                    self.claudeLimitsState = .estimated(reason: error.description)
+                    self.limitsBackoffUntil = Date().addingTimeInterval(10 * 60)
+                default:
+                    if !hasFreshLiveCache {
+                        self.claudeLimitsState = .estimated(reason: error.description)
+                    }
+                    self.limitsBackoffUntil = Date().addingTimeInterval(5 * 60)
                 }
             } catch {
-                self.claudeLimitsState = .estimated(reason: error.localizedDescription)
+                if self.claudeLimits == nil {
+                    self.claudeLimitsState = .estimated(reason: error.localizedDescription)
+                }
                 self.limitsBackoffUntil = Date().addingTimeInterval(5 * 60)
             }
             self.limitsTaskRunning = false
@@ -423,8 +446,12 @@ extension UsageStore {
         return min(1, max(0, elapsed / Aggregator.sessionDuration))
     }
 
-    /// "Xh Ym left" for the active block, or nil when idle.
+    /// "Xh Ym left" for the active window (server resetsAt when live, otherwise local 5h block), or nil when idle.
     var sessionTimeLeft: String? {
+        if limitsState.isLive, let resetsAt = limits?.fiveHour?.resetsAt {
+            let remaining = resetsAt.timeIntervalSinceNow
+            return remaining > 0 ? Format.duration(remaining) : "resetting…"
+        }
         guard let block = snapshot?.activeBlock else { return nil }
         let remaining = block.endTime.timeIntervalSinceNow
         guard remaining > 0 else { return "resetting…" }

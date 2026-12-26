@@ -79,6 +79,8 @@ struct AppSettings: Equatable {
     var widgetScale: WidgetScale = .medium
     var widgetWidth: CGFloat = 620
     var widgetHeight: CGFloat = 640
+    var widgetX: CGFloat?
+    var widgetY: CGFloat?
 
     /// Token limit used ONLY for the local-estimation fallback when the server
     /// limits endpoint is unavailable. `observedMaxBlockTokens` drives auto-detect.
@@ -101,9 +103,9 @@ struct AppSettings: Equatable {
                 if observed <= 140_000 { return 140_000 }
                 return observed
             case .antigravity:
-                return max(800_000, observed * 2)
+                return max(800_000, observed)
             case .codex:
-                return max(100_000_000, observed * 2)
+                return max(100_000_000, observed)
             }
         }
     }
@@ -176,6 +178,12 @@ final class SettingsManager {
         if let h = (object["widgetHeight"] as? NSNumber)?.doubleValue {
             settings.widgetHeight = CGFloat(h)
         }
+        if let x = (object["widgetX"] as? NSNumber)?.doubleValue {
+            settings.widgetX = CGFloat(x)
+        }
+        if let y = (object["widgetY"] as? NSNumber)?.doubleValue {
+            settings.widgetY = CGFloat(y)
+        }
         return settings
     }
 
@@ -203,6 +211,12 @@ final class SettingsManager {
         rawDictionary["widgetScale"] = settings.widgetScale.rawValue
         rawDictionary["widgetWidth"] = settings.widgetWidth
         rawDictionary["widgetHeight"] = settings.widgetHeight
+        if let x = settings.widgetX {
+            rawDictionary["widgetX"] = x
+        }
+        if let y = settings.widgetY {
+            rawDictionary["widgetY"] = y
+        }
 
         guard let data = try? JSONSerialization.data(
             withJSONObject: rawDictionary, options: [.prettyPrinted, .sortedKeys]

@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// Overview tab — three compact terminal-style cards, one per agent.
@@ -12,17 +13,20 @@ struct OverviewView: View {
     }
 
     @State private var footerScope: FooterScope = .today
+    @State private var now = Date()
+    private let clock = Timer.publish(every: 15, on: .main, in: .common).autoconnect()
 
     var body: some View {
         ScrollView {
             VStack(spacing: 10) {
                 scopeBar
-                AgentCompactCard(agent: .claude, footerScope: footerScope, onTap: { onSelectAgent?(.claude) })
-                AgentCompactCard(agent: .codex, footerScope: footerScope, onTap: { onSelectAgent?(.codex) })
-                AgentCompactCard(agent: .antigravity, footerScope: footerScope, onTap: { onSelectAgent?(.antigravity) })
+                AgentCompactCard(agent: .claude, footerScope: footerScope, now: now, onTap: { onSelectAgent?(.claude) })
+                AgentCompactCard(agent: .codex, footerScope: footerScope, now: now, onTap: { onSelectAgent?(.codex) })
+                AgentCompactCard(agent: .antigravity, footerScope: footerScope, now: now, onTap: { onSelectAgent?(.antigravity) })
             }
             .padding(.bottom, 8)
         }
+        .onReceive(clock) { now = $0 }
     }
 
     private var scopeBar: some View {
@@ -65,6 +69,7 @@ struct OverviewView: View {
 struct AgentCompactCard: View {
     let agent: AIAgent
     let footerScope: OverviewView.FooterScope
+    let now: Date
     var onTap: (() -> Void)? = nil
 
     @EnvironmentObject private var store: UsageStore
@@ -135,13 +140,13 @@ struct AgentCompactCard: View {
         switch agent {
         case .claude:
             if store.claudeLimitsState.isLive, let window = store.claudeLimits?.fiveHour, let resetsAt = window.resetsAt {
-                let remaining = resetsAt.timeIntervalSinceNow
-                if remaining > 0 { return "resets at \(Format.time(resetsAt))" }
+                let remaining = resetsAt.timeIntervalSince(now)
+                return remaining > 0 ? "resets in \(Format.duration(remaining))" : "resetting…"
             }
         case .codex:
             if let window = store.codexLimits?.fiveHour, let resetsAt = window.resetsAt {
-                let remaining = resetsAt.timeIntervalSinceNow
-                if remaining > 0 { return "resets at \(Format.time(resetsAt))" }
+                let remaining = resetsAt.timeIntervalSince(now)
+                return remaining > 0 ? "resets in \(Format.duration(remaining))" : "resetting…"
             }
         case .antigravity:
             break
@@ -149,8 +154,8 @@ struct AgentCompactCard: View {
 
         guard let s = agentSnapshot else { return "—" }
         if let block = s.activeBlock {
-            let remaining = block.endTime.timeIntervalSinceNow
-            if remaining > 0 { return "ends at \(Format.time(block.endTime))" }
+            let remaining = block.endTime.timeIntervalSince(now)
+            if remaining > 0 { return "ends in \(Format.duration(remaining))" }
             return "resetting…"
         }
         return "\(s.blocks.count) sessions"
@@ -188,12 +193,12 @@ struct AgentCompactCard: View {
         switch agent {
         case .claude:
             if store.claudeLimitsState.isLive, let resetsAt = store.claudeLimits?.sevenDay?.resetsAt {
-                let remaining = resetsAt.timeIntervalSinceNow
+                let remaining = resetsAt.timeIntervalSince(now)
                 if remaining > 0 { resetPrefix = "resets in \(Format.duration(remaining))" }
             }
         case .codex:
             if let resetsAt = store.codexLimits?.sevenDay?.resetsAt {
-                let remaining = resetsAt.timeIntervalSinceNow
+                let remaining = resetsAt.timeIntervalSince(now)
                 if remaining > 0 { resetPrefix = "resets in \(Format.duration(remaining))" }
             }
         case .antigravity:
@@ -265,40 +270,39 @@ struct AgentCompactCard: View {
     // MARK: - Body
 
     var body: some View {
-        Button {
-            onTap?()
-        } label: {
-            VStack(alignment: .leading, spacing: 9) {
-                headerRow
-                Divider().background(Color.neutral700.opacity(0.5))
-                progressRow(label: "Session",
-                            timeLabel: sessionTimeLabel,
-                            pct: sessionPct,
-                            fraction: sessionFraction,
-                            barColor: agent.sessionColor)
-                .help(agent == .antigravity
-                      ? "Session: Estimated from your local Antigravity conversation history."
-                      : "Session: 5-hour rate limit utilization (server-truth when LIVE, otherwise estimated from your local active block vs plan limit).")
-                progressRow(label: "Weekly",
-                            timeLabel: weeklyLabel,
-                            pct: weeklyPct,
-                            fraction: weeklyFraction,
-                            barColor: agent.weeklyColor)
-                .help("Weekly: 7-day rate limit utilization and accumulated cost over the last 7 days.")
-                Divider().background(Color.neutral700.opacity(0.5))
-                statsRow
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .background(Color(hex: 0x0D1117).opacity(isHovered ? 0.98 : 0.92))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(accent.opacity(isHovered ? 0.55 : 0.22), lineWidth: isHovered ? 1.5 : 1)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .shadow(color: accent.opacity(isHovered ? 0.22 : 0.12), radius: isHovered ? 12 : 10, x: 0, y: 4)
+        VStack(alignment: .leading, spacing: 9) {
+            headerRow
+            Divider().background(Color.neutral700.opacity(0.5))
+            progressRow(label: "Session",
+                        timeLabel: sessionTimeLabel,
+                        pct: sessionPct,
+                        fraction: sessionFraction,
+                        barColor: agent.sessionColor)
+            .help(agent == .antigravity
+                  ? "Session: Estimated from your local Antigravity conversation history."
+                  : "Session: 5-hour rate limit utilization (server-truth when LIVE, otherwise estimated from your local active block vs plan limit).")
+            progressRow(label: "Weekly",
+                        timeLabel: weeklyLabel,
+                        pct: weeklyPct,
+                        fraction: weeklyFraction,
+                        barColor: agent.weeklyColor)
+            .help("Weekly: 7-day rate limit utilization and accumulated cost over the last 7 days.")
+            Divider().background(Color.neutral700.opacity(0.5))
+            statsRow
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(Color(hex: 0x0D1117).opacity(isHovered ? 0.98 : 0.92))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(accent.opacity(isHovered ? 0.55 : 0.22), lineWidth: isHovered ? 1.5 : 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .shadow(color: accent.opacity(isHovered ? 0.22 : 0.12), radius: isHovered ? 12 : 10, x: 0, y: 4)
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .onTapGesture {
+            onTap?()
+        }
         .onHover { hovering in
             withAnimation(.easeOut(duration: 0.15)) {
                 isHovered = hovering
