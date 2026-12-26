@@ -303,8 +303,8 @@ struct AgentCompactCard: View {
 
             Text("·").font(.firaCode(11)).foregroundStyle(Color.neutral600).padding(.horizontal, 4)
 
-            // Cost per turn
-            Text("$\(costLabel)")
+            // Total cost (Format.cost already includes "$")
+            Text(costLabel)
                 .font(.firaCode(11, weight: .medium))
                 .foregroundStyle(Color(hex: 0xF8A55A))
 

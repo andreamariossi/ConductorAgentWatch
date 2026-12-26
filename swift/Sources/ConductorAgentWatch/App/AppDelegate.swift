@@ -116,6 +116,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let statusItem else { return }
         let menu = NSMenu()
 
+        let widgetTitle = (widgetWindow?.isVisible == true) ? "Hide Widget" : "Show Widget"
+        let toggleItem = NSMenuItem(title: widgetTitle, action: #selector(toggleWidgetFromMenu), keyEquivalent: "")
+        toggleItem.target = self
+        menu.addItem(toggleItem)
+        menu.addItem(.separator())
+
+        for agent in AIAgent.allCases {
+            let item = NSMenuItem(title: agent.rawValue, action: #selector(selectAgentFromMenu(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = agent.rawValue
+            item.state = (store?.selectedAgent == agent) ? .on : .off
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+
         let refreshItem = NSMenuItem(title: "Refresh", action: #selector(refresh), keyEquivalent: "r")
         refreshItem.target = self
         menu.addItem(refreshItem)
@@ -129,6 +144,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.menu = menu
         statusItem.button?.performClick(nil)
         statusItem.menu = nil
+    }
+
+    @objc private func toggleWidgetFromMenu() {
+        toggleWidget()
+    }
+
+    @objc private func selectAgentFromMenu(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let agent = AIAgent(rawValue: raw) else { return }
+        store?.selectedAgent = agent
     }
 
     @objc private func refresh() {

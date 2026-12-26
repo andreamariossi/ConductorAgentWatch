@@ -4,6 +4,8 @@ import Foundation
 /// ("2026-06-12T20:44:08.787Z"); the OAuth usage endpoint uses microseconds with a
 /// numeric offset ("2026-06-13T06:09:59.103222+00:00").
 enum ISO8601 {
+    private static let lock = NSLock()
+
     static let fractional: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -17,6 +19,8 @@ enum ISO8601 {
     }()
 
     static func parse(_ string: String) -> Date? {
+        lock.lock()
+        defer { lock.unlock() }
         if let d = fractional.date(from: string) { return d }
         if let d = plain.date(from: string) { return d }
         // Trim over-long fractional seconds (e.g. microseconds) down to milliseconds.
@@ -33,6 +37,12 @@ enum ISO8601 {
             }
         }
         return nil
+    }
+
+    static func string(from date: Date) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return plain.string(from: date)
     }
 }
 
@@ -62,10 +72,17 @@ enum Format {
         return "\(m)m"
     }
 
-    static func time(_ date: Date) -> String {
+    private static let timeLock = NSLock()
+    private static let timeFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "HH:mm"
-        return f.string(from: date)
+        return f
+    }()
+
+    static func time(_ date: Date) -> String {
+        timeLock.lock()
+        defer { timeLock.unlock() }
+        return timeFormatter.string(from: date)
     }
 
     static func shortModelName(_ model: String) -> String {

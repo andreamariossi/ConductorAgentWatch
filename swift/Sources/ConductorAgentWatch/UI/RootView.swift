@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 enum AppTab: String, CaseIterable, Identifiable {
@@ -87,6 +88,11 @@ struct RootView: View {
             Button {
                 if let window = NSApp.windows.first(where: { $0 is WidgetWindow }) {
                     window.orderOut(nil)
+                }
+                var s = store.settings
+                if s.showDesktopWidget {
+                    s.showDesktopWidget = false
+                    store.updateSettings(s)
                 }
             } label: {
                 Image(systemName: "xmark")
@@ -221,8 +227,6 @@ struct RootView: View {
     }
 
     private var timeString: String {
-        let f = DateFormatter()
-        f.dateFormat = "HH:mm"
-        return f.string(from: now)
+        Format.time(now)
     }
 }

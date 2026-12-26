@@ -160,10 +160,10 @@ final class UsageStore: ObservableObject {
 
     private func fileActivityDetected() {
         refreshUsage()
-        // Server-side usage likely moved too; refresh limits if the cache is stale-ish.
-        if let fetched = limits?.fetchedAt, Date().timeIntervalSince(fetched) > 30 {
+        // Server-side Claude usage likely moved too; refresh limits if the Claude cache is stale-ish.
+        if let fetched = claudeLimits?.fetchedAt, Date().timeIntervalSince(fetched) > 30 {
             refreshLimits()
-        } else if limits == nil {
+        } else if claudeLimits == nil {
             refreshLimits()
         }
     }
@@ -263,6 +263,7 @@ final class UsageStore: ObservableObject {
     }
 
     func manualRefresh() {
+        ClaudeCredentials.resetNegativeCache()
         refreshUsage()
         refreshLimits(force: true)
     }
@@ -270,7 +271,7 @@ final class UsageStore: ObservableObject {
     private func didUpdate() {
         updateMenuBarTitle()
         if let (utilization, isLive) = fiveHourUtilization() {
-            notifier.evaluate(utilizationPercent: utilization, isLive: isLive)
+            notifier.evaluate(agent: selectedAgent, utilizationPercent: utilization, isLive: isLive)
         }
     }
 

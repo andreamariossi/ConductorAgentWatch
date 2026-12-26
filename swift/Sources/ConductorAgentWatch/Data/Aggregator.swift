@@ -27,7 +27,7 @@ enum Aggregator {
             let endTime = blockStart.addingTimeInterval(sessionDuration)
             let isActive = now.timeIntervalSince(last.timestamp) < sessionDuration && now < endTime
             var block = SessionBlock(
-                id: ISO8601.plain.string(from: blockStart),
+                id: ISO8601.string(from: blockStart),
                 startTime: blockStart,
                 endTime: endTime,
                 actualEndTime: last.timestamp,

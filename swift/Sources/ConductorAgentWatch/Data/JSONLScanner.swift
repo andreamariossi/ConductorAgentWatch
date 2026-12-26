@@ -375,6 +375,7 @@ actor UsageDataSource {
                 struct MessageContentItem: Decodable {
                     let type: String?
                     let id: String?
+                    let tool_use_id: String?
                     let name: String?
                     let input: Input?
                     
@@ -425,7 +426,7 @@ actor UsageDataSource {
             if obj.type == "user", let contentItems = obj.message?.content {
                 if case .array(let items) = contentItems {
                     for item in items {
-                        if item.type == "tool_result", let tid = item.id {
+                        if item.type == "tool_result", let tid = item.tool_use_id ?? item.id {
                             completedToolUseIds.insert(tid)
                         }
                     }

@@ -182,10 +182,14 @@ struct AnalyticsView: View {
         )
     }
 
-    private func dayLabel(_ date: Date) -> String {
+    private static let dayLabelFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "M/d"
-        return f.string(from: date)
+        return f
+    }()
+
+    private func dayLabel(_ date: Date) -> String {
+        Self.dayLabelFormatter.string(from: date)
     }
 
     private var analyticsChart: some View {

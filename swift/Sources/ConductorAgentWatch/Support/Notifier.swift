@@ -21,8 +21,8 @@ final class Notifier {
         static func < (lhs: Level, rhs: Level) -> Bool { lhs.rawValue < rhs.rawValue }
     }
 
-    private var lastLevel: Level = .normal
-    private var lastNotifiedAt: Date?
+    private var lastLevelByAgent: [AIAgent: Level] = [:]
+    private var lastNotifiedAtByAgent: [AIAgent: Date] = [:]
     private let cooldown: TimeInterval = 5 * 60
 
     private var canUseUserNotifications: Bool {
@@ -37,7 +37,7 @@ final class Notifier {
         }
     }
 
-    func evaluate(utilizationPercent: Double, isLive: Bool, now: Date = Date()) {
+    func evaluate(agent: AIAgent, utilizationPercent: Double, isLive: Bool, now: Date = Date()) {
         let level: Level
         switch utilizationPercent {
         case 90...: level = .critical
@@ -45,20 +45,21 @@ final class Notifier {
         default: level = .normal
         }
 
-        if level < lastLevel {
+        let previousLevel = lastLevelByAgent[agent] ?? .normal
+        if level < previousLevel {
             // Dropping back down rearms the levels.
-            lastLevel = level
+            lastLevelByAgent[agent] = level
             return
         }
-        guard level > lastLevel else { return }
-        // During cooldown, keep lastLevel unchanged so an escalation that
+        guard level > previousLevel else { return }
+        // During cooldown, keep previousLevel unchanged so an escalation that
         // arrives now (e.g. warning -> critical) can still fire later.
-        if let last = lastNotifiedAt, now.timeIntervalSince(last) < cooldown { return }
-        lastNotifiedAt = now
-        lastLevel = level
+        if let last = lastNotifiedAtByAgent[agent], now.timeIntervalSince(last) < cooldown { return }
+        lastNotifiedAtByAgent[agent] = now
+        lastLevelByAgent[agent] = level
 
         let source = isLive ? "" : " (estimated)"
-        let title = level == .critical ? "Claude usage critical" : "Claude usage warning"
+        let title = level == .critical ? "\(agent.rawValue) usage critical" : "\(agent.rawValue) usage warning"
         let body = String(
             format: "Session window at %.0f%%%@ of the 5-hour limit.",
             utilizationPercent, source
@@ -89,9 +90,17 @@ final class Notifier {
         }
     }
 
+    private static func escapeAppleScript(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+    }
+
     private static func deliverViaOsascript(title: String, body: String) {
-        let escapedBody = body.replacingOccurrences(of: "\"", with: "\\\"")
-        let escapedTitle = title.replacingOccurrences(of: "\"", with: "\\\"")
+        let escapedBody = escapeAppleScript(body)
+        let escapedTitle = escapeAppleScript(title)
         let script = "display notification \"\(escapedBody)\" with title \"\(escapedTitle)\""
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")

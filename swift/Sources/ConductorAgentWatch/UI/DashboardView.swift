@@ -67,12 +67,15 @@ struct DashboardView: View {
                 diameter: 180
             )
             .frame(maxWidth: .infinity)
-            .help("Session Ring:\n• How it's calculated: This reads your local log files (~/.claude/projects/) to count the exact number of tokens you consumed in your active session and compares it to your nominal plan limit (e.g., 10M tokens).\n• What it represents: Your actual physical consumption of your nominal token budget.")
+            .help("Session Ring:\n• Shows live rate-limit utilization when available, otherwise estimates usage from your active 5-hour block vs your configured \(store.selectedAgent.rawValue) plan limit.")
 
             keyMetricsRow
 
             if case .estimated(let reason) = store.limitsState {
-                Text("Live limits unavailable: \(reason)")
+                let hint = (store.selectedAgent == .claude && reason.contains("401"))
+                    ? "Live limits unavailable: \(reason) — run `claude /login` in terminal, then Refresh."
+                    : "Live limits unavailable: \(reason)"
+                Text(hint)
                     .font(.firaCode(10))
                     .foregroundStyle(store.selectedAgent.primaryColor)
             }
@@ -168,7 +171,7 @@ struct DashboardView: View {
                     color: store.limitsState.isLive ? .safeFrom : store.selectedAgent.primaryColor
                 )
             }
-            .help("Limit Headroom Ring:\n• How it's calculated: This queries Anthropic's servers in real-time to see what they report as your rate limit status.\n• What it represents: The server's decision to allow or block your requests.")
+            .help("Limit Headroom:\n• Displays server-reported rate-limit windows for \(store.selectedAgent.rawValue) when available, or falls back to local estimation.")
 
             HStack(alignment: .top, spacing: 8) {
                 if store.limitsState.isLive, let limits = store.limits {
@@ -260,9 +263,11 @@ struct DashboardView: View {
 
     private var burnRateCard: some View {
         let rate = store.burnRatePerHour
-        let badge: (String, Color) = rate > 1000
+        let limit = max(store.localTokenLimit, 1)
+        let pctPerHour = Double(rate) / Double(limit) * 100.0
+        let badge: (String, Color) = pctPerHour >= 30
             ? ("High Usage", .critFrom)
-            : rate > 500 ? ("Moderate Usage", .warnFrom) : ("Normal Usage", .safeFrom)
+            : pctPerHour >= 15 ? ("Moderate Usage", .warnFrom) : ("Normal Usage", .safeFrom)
         return VStack(alignment: .leading, spacing: 12) {
             cardHeader(
                 tile: GradientIconTile(systemName: "flame", colors: GradientIconTile.burnRate),

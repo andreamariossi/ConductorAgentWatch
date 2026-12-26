@@ -16,6 +16,12 @@ enum ClaudeCredentials {
     private static let lock = NSLock()
     private static var keychainNegativeUntil = Date.distantPast
 
+    static func resetNegativeCache() {
+        lock.lock()
+        keychainNegativeUntil = Date.distantPast
+        lock.unlock()
+    }
+
     static func accessToken() -> String? {
         if let token = fromKeychain() { return token }
         return fromFile()

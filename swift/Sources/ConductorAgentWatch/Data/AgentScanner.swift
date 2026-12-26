@@ -203,8 +203,8 @@ actor CodexScanner {
             guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
             let count = data.count
             var lineStart = 0, i = 0
-            while i < count {
-                if base[i] == 0x0A {
+            while i <= count {
+                if i == count || base[i] == 0x0A {
                     if i > lineStart {
                         let lineData = data.subdata(in: lineStart..<i)
                         if let lineObj = try? decoder.decode(CodexLine.self, from: lineData) {
@@ -274,8 +274,9 @@ actor CodexScanner {
                                         } else {
                                             label = "5-hour session"
                                         }
+                                        let isWeeklyPrimary = (pri.window_minutes ?? 0) >= 10080
                                         windows.append(LimitWindow(
-                                            key: "five_hour",
+                                            key: isWeeklyPrimary ? "seven_day" : "five_hour",
                                             label: label,
                                             utilization: pri.used_percent ?? 0,
                                             resetsAt: resets
@@ -516,14 +517,16 @@ actor AntigravityScanner {
 
         var entries: [UsageEntry] = []
         var currentModel = "gemini-3.5-flash"
+        let projectName = String(convID.prefix(8))
+        var pendingInputTokens = 0
         var lastSeen: Date? = nil
 
         data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
             guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
             let count = data.count
             var lineStart = 0, i = 0
-            while i < count {
-                if base[i] == 0x0A {
+            while i <= count {
+                if i == count || base[i] == 0x0A {
                     if i > lineStart {
                         let lineData = data.subdata(in: lineStart..<i)
                         if let lineObj = try? decoder.decode(TranscriptLine.self, from: lineData) {
@@ -531,35 +534,43 @@ actor AntigravityScanner {
                             let timestamp = ISO8601.parse(tsString) ?? Date()
                             lastSeen = timestamp
                             
-                            if let content = lineObj.content, content.contains("<USER_SETTINGS_CHANGE>") {
-                                let pattern = "Model Selection`?\\s+from\\s+(.*?)\\s+to\\s+`?(.*?)[`.\\n]"
-                                if let regex = try? NSRegularExpression(pattern: pattern, options: []) {
-                                    let nsRange = NSRange(content.startIndex..<content.endIndex, in: content)
-                                    if let match = regex.firstMatch(in: content, options: [], range: nsRange),
-                                       match.numberOfRanges >= 3,
-                                       let toRange = Range(match.range(at: 2), in: content) {
-                                        let modelStr = String(content[toRange]).trimmingCharacters(in: .whitespacesAndNewlines)
-                                        if modelStr != "None" && !modelStr.isEmpty {
-                                            currentModel = normalizeModelName(modelStr)
+                            if let content = lineObj.content {
+                                if content.contains("<USER_SETTINGS_CHANGE>") {
+                                    let pattern = "Model Selection`?\\s+from\\s+(.*?)\\s+to\\s+`?(.*?)[`.\\n]"
+                                    if let regex = try? NSRegularExpression(pattern: pattern, options: []) {
+                                        let nsRange = NSRange(content.startIndex..<content.endIndex, in: content)
+                                        if let match = regex.firstMatch(in: content, options: [], range: nsRange),
+                                           match.numberOfRanges >= 3,
+                                           let toRange = Range(match.range(at: 2), in: content) {
+                                            let modelStr = String(content[toRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+                                            if modelStr != "None" && !modelStr.isEmpty {
+                                                currentModel = normalizeModelName(modelStr)
+                                            }
                                         }
                                     }
+                                }
+                                if lineObj.type == "USER_INPUT" || lineObj.type == "TOOL_RESPONSE" {
+                                    pendingInputTokens += max(50, content.utf8.count / 4)
                                 }
                             }
                             
                             if lineObj.type == "PLANNER_RESPONSE" {
+                                let outTokens = max(150, (lineObj.content?.utf8.count ?? 0) / 4)
+                                let inTokens = max(500, pendingInputTokens)
+                                pendingInputTokens = 0
                                 let (cost, priced) = PricingTable.cost(
-                                    model: currentModel, input: 2000, output: 500,
+                                    model: currentModel, input: inTokens, output: outTokens,
                                     cacheCreation: 0, cacheRead: 0
                                 )
                                 let entry = UsageEntry(
                                     timestamp: timestamp,
                                     model: currentModel,
-                                    inputTokens: 2000,
-                                    outputTokens: 500,
+                                    inputTokens: inTokens,
+                                    outputTokens: outTokens,
                                     cacheCreationTokens: 0,
                                     cacheReadTokens: 0,
                                     costUSD: cost,
-                                    projectName: "Usage Monitor",
+                                    projectName: projectName,
                                     priced: priced
                                 )
                                 entries.append(entry)
@@ -576,11 +587,19 @@ actor AntigravityScanner {
 
     private func normalizeModelName(_ raw: String) -> String {
         let normalized = raw.lowercased()
+        if normalized.contains("opus 5") { return "claude-opus-5" }
+        if normalized.contains("sonnet 5") { return "claude-sonnet-5" }
+        if normalized.contains("haiku 5") { return "claude-haiku-5" }
         if normalized.contains("opus 4.6") { return "claude-opus-4-6" }
         if normalized.contains("opus 4.5") { return "claude-opus-4-5" }
         if normalized.contains("sonnet 4.6") { return "claude-sonnet-4-6" }
         if normalized.contains("sonnet 4.5") { return "claude-sonnet-4-5" }
-        if normalized.contains("gemini 3.5 flash") || normalized.contains("flash") { return "gemini-3.5-flash" }
+        if normalized.contains("neon") || normalized.contains("carbon") || normalized.contains("hydrogen") || normalized.contains("gemini 3.5 pro") {
+            return "gemini-3.5-pro"
+        }
+        if normalized.contains("gemini 3.5 flash") || normalized.contains("flash") || normalized.contains("helium") {
+            return "gemini-3.5-flash"
+        }
         if normalized.contains("gemini 2.5 pro") || normalized.contains("pro") { return "gemini-2.5-pro" }
         if normalized.contains("opus") { return "claude-3-opus" }
         if normalized.contains("sonnet") { return "claude-3-5-sonnet" }
