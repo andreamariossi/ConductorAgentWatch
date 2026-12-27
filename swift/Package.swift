@@ -12,6 +12,11 @@ let package = Package(
             name: "ConductorAgentWatch",
             path: "Sources/ConductorAgentWatch",
             resources: [.process("Resources")]
+        ),
+        .testTarget(
+            name: "ConductorAgentWatchTests",
+            dependencies: ["ConductorAgentWatch"],
+            path: "Tests/ConductorAgentWatchTests"
         )
     ]
 )

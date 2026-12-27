@@ -121,11 +121,11 @@ struct AgentCompactCard: View {
         switch agent {
         case .claude:
             if store.claudeLimitsState.isLive, let window = store.claudeLimits?.fiveHour {
-                return min(1.0, max(0.0, window.utilization / 100.0))
+                return min(1.0, max(0.0, window.effectiveUtilization(at: now) / 100.0))
             }
         case .codex:
             if let window = store.codexLimits?.fiveHour {
-                return min(1.0, max(0.0, window.utilization / 100.0))
+                return min(1.0, max(0.0, window.effectiveUtilization(at: now) / 100.0))
             }
         case .antigravity:
             break
@@ -170,11 +170,11 @@ struct AgentCompactCard: View {
         switch agent {
         case .claude:
             if store.claudeLimitsState.isLive, let window = store.claudeLimits?.sevenDay {
-                return min(1.0, max(0.0, window.utilization / 100.0))
+                return min(1.0, max(0.0, window.effectiveUtilization(at: now) / 100.0))
             }
         case .codex:
             if let window = store.codexLimits?.sevenDay {
-                return min(1.0, max(0.0, window.utilization / 100.0))
+                return min(1.0, max(0.0, window.effectiveUtilization(at: now) / 100.0))
             }
         case .antigravity:
             break

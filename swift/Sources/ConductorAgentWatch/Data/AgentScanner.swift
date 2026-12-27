@@ -229,8 +229,8 @@ actor CodexScanner {
                                         lastInput = inp
                                         lastOutput = out
                                     } else {
-                                        let incIn = inp - lastInput
-                                        let incOut = out - lastOutput
+                                        let incIn = max(0, inp - lastInput)
+                                        let incOut = max(0, out - lastOutput)
                                         
                                         if incIn > 0 || incOut > 0 {
                                             let project = URL(fileURLWithPath: currentCwd).lastPathComponent
@@ -284,9 +284,10 @@ actor CodexScanner {
                                     }
                                     if let sec = rl.secondary {
                                         let resets = sec.resets_at.map { Date(timeIntervalSince1970: $0) }
+                                        let alreadyHasSevenDay = windows.contains { $0.key == "seven_day" }
                                         windows.append(LimitWindow(
-                                            key: "seven_day",
-                                            label: "7-day limit",
+                                            key: alreadyHasSevenDay ? "secondary" : "seven_day",
+                                            label: alreadyHasSevenDay ? "Secondary limit" : "7-day limit",
                                             utilization: sec.used_percent ?? 0,
                                             resetsAt: resets
                                         ))

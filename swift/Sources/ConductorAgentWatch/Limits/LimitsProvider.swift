@@ -10,6 +10,17 @@ struct LimitWindow: Identifiable {
     let resetsAt: Date?
 
     var id: String { key }
+
+    /// True when the window carries a reset timestamp that has already passed.
+    func isExpired(at now: Date = Date()) -> Bool {
+        guard let resetsAt else { return false }
+        return resetsAt <= now
+    }
+
+    /// Utilization clamped to 0 when the window has already reset.
+    func effectiveUtilization(at now: Date = Date()) -> Double {
+        isExpired(at: now) ? 0 : utilization
+    }
 }
 
 struct LimitsSnapshot {

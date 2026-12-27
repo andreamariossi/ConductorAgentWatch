@@ -324,9 +324,9 @@ final class UsageStore: ObservableObject {
 
     /// Five-hour window utilization in percent: server-truth when available,
     /// otherwise estimated from the active block vs the plan token limit.
-    func fiveHourUtilization() -> (value: Double, isLive: Bool)? {
+    func fiveHourUtilization(now: Date = Date()) -> (value: Double, isLive: Bool)? {
         if limitsState.isLive, let window = limits?.fiveHour {
-            return (window.utilization, true)
+            return (window.effectiveUtilization(at: now), true)
         }
         guard let snap = snapshot else { return nil }
         guard let block = snap.activeBlock else { return (0, false) }
@@ -355,9 +355,12 @@ final class UsageStore: ObservableObject {
     var sessionPrediction: String? {
         let now = Date()
 
-        // Preferred: slope of the last two server utilization readings.
+        // Preferred: slope of the last two server utilization readings (Claude only).
         if limitsState.isLive, let window = limits?.fiveHour, let resetsAt = window.resetsAt {
-            if fiveHourHistory.count == 2 {
+            if window.isExpired(at: now) {
+                return "Session window reset"
+            }
+            if selectedAgent == .claude, fiveHourHistory.count == 2 {
                 let (t0, u0) = fiveHourHistory[0]
                 let (t1, u1) = fiveHourHistory[1]
                 let minutes = t1.timeIntervalSince(t0) / 60

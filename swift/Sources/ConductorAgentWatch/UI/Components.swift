@@ -101,15 +101,25 @@ struct StatRow: View {
     }
 }
 
-/// Shown when ~/.claude has no parseable data.
+/// Shown when the selected agent has no parseable data.
 struct EmptyStateView: View {
+    @EnvironmentObject private var store: UsageStore
+
+    private var dataPathHint: String {
+        switch store.selectedAgent {
+        case .claude:      return "~/.claude/projects"
+        case .codex:       return "~/.codex/sessions"
+        case .antigravity: return "~/.gemini/antigravity/brain"
+        }
+    }
+
     var body: some View {
         VStack(spacing: 12) {
-            GradientIconTile(systemName: "tray", colors: GradientIconTile.fiveHour, size: 56)
-            Text("No Claude Code data found")
+            GradientIconTile(systemName: "tray", colors: [store.selectedAgent.primaryColor, store.selectedAgent.darkColor], size: 56)
+            Text("No \(store.selectedAgent.rawValue) data found")
                 .font(.firaCode(15, weight: .semibold))
                 .foregroundStyle(Color.neutral100)
-            Text("Conductor AgentWatch reads transcripts from ~/.claude/projects.\nUse Claude Code at least once, then refresh.")
+            Text("Conductor AgentWatch reads transcripts from \(dataPathHint).\nUse \(store.selectedAgent.rawValue) at least once, then refresh.")
                 .font(.firaCode(11))
                 .foregroundStyle(Color.neutral400)
                 .multilineTextAlignment(.center)

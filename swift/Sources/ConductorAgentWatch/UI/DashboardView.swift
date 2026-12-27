@@ -65,7 +65,7 @@ struct DashboardView: View {
             } else {
                 sub = "7-day live"
             }
-            return (sevenDay.utilization, sub, true)
+            return (sevenDay.effectiveUtilization(at: now), sub, true)
         }
 
         // Local 7-day fallback estimate
@@ -76,7 +76,7 @@ struct DashboardView: View {
     }
 
     private var heroQuotaCard: some View {
-        let sessionResult = store.fiveHourUtilization() ?? (value: 0.0, isLive: false)
+        let sessionResult = store.fiveHourUtilization(now: now) ?? (value: 0.0, isLive: false)
         let sessionSub: String = {
             if store.limitsState.isLive, let resetsAt = store.limits?.fiveHour?.resetsAt {
                 let remaining = resetsAt.timeIntervalSince(now)

@@ -1,12 +1,16 @@
+import Combine
 import SwiftUI
 
 /// Unified Live monitoring — shows session data and recent history
 /// for the selected AI agent.
 struct LiveView: View {
     @EnvironmentObject private var store: UsageStore
+    @State private var now = Date()
+    private let clock = Timer.publish(every: 15, on: .main, in: .common).autoconnect()
 
     var body: some View {
         unifiedLiveView
+            .onReceive(clock) { now = $0 }
     }
 
     private var unifiedLiveView: some View {
@@ -60,13 +64,13 @@ struct LiveView: View {
                 Spacer()
             }
 
-            let fraction = store.sessionElapsedFraction
+            let fraction = min(1, max(0, now.timeIntervalSince(block.startTime) / Aggregator.sessionDuration))
             VStack(alignment: .leading, spacing: 6) {
                 ThemedProgressBar(value: fraction, tint: store.selectedAgent.ringGradient, height: 8)
                 HStack {
                     Text("\(Int(fraction * 100))% elapsed")
                     Spacer()
-                    Text("\(Format.duration(block.endTime.timeIntervalSinceNow)) left")
+                    Text("\(Format.duration(block.endTime.timeIntervalSince(now))) left")
                 }
                 .font(.firaCode(10))
                 .foregroundStyle(Color.neutral500)
