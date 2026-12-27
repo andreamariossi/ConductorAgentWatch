@@ -154,7 +154,7 @@ actor CodexScanner {
 
     // MARK: - File parsing
 
-    private func parseCodexFile(url: URL) -> (entries: [UsageEntry], rateLimits: LimitsSnapshot?, lastSeen: Date?) {
+    func parseCodexFile(url: URL) -> (entries: [UsageEntry], rateLimits: LimitsSnapshot?, lastSeen: Date?) {
         guard let data = try? Data(contentsOf: url) else { return ([], nil, nil) }
         let decoder = JSONDecoder()
 
@@ -173,6 +173,7 @@ actor CodexScanner {
                 struct Info: Decodable {
                     struct TokenUsage: Decodable {
                         let input_tokens: Int?
+                        let cached_input_tokens: Int?
                         let output_tokens: Int?
                     }
                     let total_token_usage: TokenUsage?
@@ -192,6 +193,7 @@ actor CodexScanner {
 
         var entries: [UsageEntry] = []
         var lastInput = 0
+        var lastCachedInput = 0
         var lastOutput = 0
         var firstTimestamp: Date? = nil
         var currentModel = "gpt-4o"
@@ -222,35 +224,40 @@ actor CodexScanner {
                             } else if lineObj.type == "event_msg", let p = lineObj.payload, p.type == "token_count" {
                                 if let tu = p.info?.total_token_usage {
                                     let inp = tu.input_tokens ?? lastInput
+                                    let cachedInp = tu.cached_input_tokens ?? lastCachedInput
                                     let out = tu.output_tokens ?? lastOutput
                                     
                                     let elapsed = firstTimestamp.map { timestamp.timeIntervalSince($0) } ?? 0
                                     if elapsed <= 5.0 {
                                         lastInput = inp
+                                        lastCachedInput = cachedInp
                                         lastOutput = out
                                     } else {
                                         let incIn = max(0, inp - lastInput)
+                                        let incCached = min(incIn, max(0, cachedInp - lastCachedInput))
+                                        let uncachedIn = incIn - incCached
                                         let incOut = max(0, out - lastOutput)
                                         
                                         if incIn > 0 || incOut > 0 {
                                             let project = URL(fileURLWithPath: currentCwd).lastPathComponent
                                             let (cost, priced) = PricingTable.cost(
-                                                model: currentModel, input: incIn, output: incOut,
-                                                cacheCreation: 0, cacheRead: 0
+                                                model: currentModel, input: uncachedIn, output: incOut,
+                                                cacheCreation: 0, cacheRead: incCached
                                             )
                                             let entry = UsageEntry(
                                                 timestamp: timestamp,
                                                 model: currentModel,
-                                                inputTokens: incIn,
+                                                inputTokens: uncachedIn,
                                                 outputTokens: incOut,
                                                 cacheCreationTokens: 0,
-                                                cacheReadTokens: 0,
+                                                cacheReadTokens: incCached,
                                                 costUSD: cost,
                                                 projectName: project,
                                                 priced: priced
                                             )
                                             entries.append(entry)
                                             lastInput = inp
+                                            lastCachedInput = cachedInp
                                             lastOutput = out
                                         }
                                     }
@@ -385,8 +392,17 @@ actor CodexScanner {
                     }
                 }
                 if !sawLatestResponse {
-                    if payload.type == "function_call_output" || payload.role == "tool" {
+                    if payload.type == "function_call_output" ||
+                       payload.type == "custom_tool_call_output" ||
+                       payload.type == "task_complete" ||
+                       payload.type == "turn_aborted" ||
+                       payload.role == "tool" {
                         sawLatestResponse = true
+                    } else if payload.type == "custom_tool_call" {
+                        sawLatestResponse = true
+                        hasToolUse = true
+                        toolUseName = "tool"
+                        toolUseDetails = ""
                     } else if payload.role == "assistant", let content = payload.content {
                         sawLatestResponse = true
                         for item in content {
@@ -512,7 +528,7 @@ actor AntigravityScanner {
         return Aggregator.buildSnapshot(entries: allEntries, stats: stats, now: Date())
     }
 
-    private func parseAntigravityFile(url: URL, convID: String) -> (entries: [UsageEntry], lastSeen: Date?) {
+    func parseAntigravityFile(url: URL, convID: String) -> (entries: [UsageEntry], lastSeen: Date?) {
         guard let data = try? Data(contentsOf: url) else { return ([], nil) }
         let decoder = JSONDecoder()
 
@@ -520,6 +536,10 @@ actor AntigravityScanner {
             let type: String?
             let created_at: String?
             let content: String?
+            let model: String?
+            let input_tokens: Int?
+            let output_tokens: Int?
+            let cache_read_tokens: Int?
         }
 
         var entries: [UsageEntry] = []
@@ -562,20 +582,40 @@ actor AntigravityScanner {
                             }
                             
                             if lineObj.type == "PLANNER_RESPONSE" {
-                                let outTokens = max(150, (lineObj.content?.utf8.count ?? 0) / 4)
-                                let inTokens = max(500, pendingInputTokens)
+                                let resolvedModel: String
+                                if let explicitModel = lineObj.model, !explicitModel.isEmpty {
+                                    resolvedModel = explicitModel
+                                    currentModel = explicitModel
+                                } else {
+                                    resolvedModel = currentModel
+                                }
+
+                                let hasRealTokens = lineObj.input_tokens != nil || lineObj.output_tokens != nil || lineObj.cache_read_tokens != nil
+                                let inTokens: Int
+                                let outTokens: Int
+                                let cacheReadTokens: Int
+                                if hasRealTokens {
+                                    inTokens = max(0, lineObj.input_tokens ?? 0)
+                                    outTokens = max(0, lineObj.output_tokens ?? 0)
+                                    cacheReadTokens = max(0, lineObj.cache_read_tokens ?? 0)
+                                } else {
+                                    inTokens = max(500, pendingInputTokens)
+                                    outTokens = max(150, (lineObj.content?.utf8.count ?? 0) / 4)
+                                    cacheReadTokens = 0
+                                }
                                 pendingInputTokens = 0
+
                                 let (cost, priced) = PricingTable.cost(
-                                    model: currentModel, input: inTokens, output: outTokens,
-                                    cacheCreation: 0, cacheRead: 0
+                                    model: resolvedModel, input: inTokens, output: outTokens,
+                                    cacheCreation: 0, cacheRead: cacheReadTokens
                                 )
                                 let entry = UsageEntry(
                                     timestamp: timestamp,
-                                    model: currentModel,
+                                    model: resolvedModel,
                                     inputTokens: inTokens,
                                     outputTokens: outTokens,
                                     cacheCreationTokens: 0,
-                                    cacheReadTokens: 0,
+                                    cacheReadTokens: cacheReadTokens,
                                     costUSD: cost,
                                     projectName: projectName,
                                     priced: priced
@@ -663,8 +703,6 @@ actor AntigravityScanner {
             if obj.type == "USER_INPUT", let content = obj.content {
                 task = content
                 hasToolUse = false
-            } else if obj.type == "TOOL_RESPONSE" || obj.type == "SYSTEM" || obj.type == "USER" {
-                hasToolUse = false
             } else if obj.type == "PLANNER_RESPONSE" {
                 if let calls = obj.tool_calls, !calls.isEmpty {
                     hasToolUse = true
@@ -677,6 +715,11 @@ actor AntigravityScanner {
                 } else {
                     hasToolUse = false
                 }
+            } else if obj.type != nil {
+                // Any non-PLANNER_RESPONSE step (RUN_COMMAND, VIEW_FILE, CODE_ACTION,
+                // TOOL_RESPONSE, SYSTEM_MESSAGE, ERROR_MESSAGE, etc.) means the
+                // preceding tool call already executed/resolved.
+                hasToolUse = false
             }
         }
         
