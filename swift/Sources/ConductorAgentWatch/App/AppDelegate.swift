@@ -60,6 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let popover = NSPopover()
         popover.behavior = .transient
         popover.animates = true
+        popover.appearance = NSAppearance(named: .darkAqua)
         popover.contentViewController = NSHostingController(
             rootView: MenuBarPopoverView(
                 onOpenWidget: { [weak self] agent, tab in
@@ -95,7 +96,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch urgency {
         case .safe:
             button.contentTintColor = nil
-            button.title = title
+            button.attributedTitle = NSAttributedString(
+                string: title,
+                attributes: [
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+                ]
+            )
         case .warning:
             button.contentTintColor = .systemOrange
             button.attributedTitle = NSAttributedString(

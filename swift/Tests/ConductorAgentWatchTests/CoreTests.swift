@@ -42,6 +42,7 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(Format.duration(0), "0m")
         XCTAssertEqual(Format.duration(45 * 60), "45m")
         XCTAssertEqual(Format.duration(134 * 60), "2h 14m")
+        XCTAssertEqual(Format.duration((3 * 24 + 15) * 3600), "3d 15h")
 
         XCTAssertEqual(Format.shortModelName("claude-opus-5-20260701"), "opus-5")
         XCTAssertEqual(Format.shortModelName("gemini-4-neon-medium"), "gemini-4-neon-medium")

@@ -32,6 +32,7 @@ struct MenuBarPopoverView: View {
         .frame(width: 340)
         .background(Color(hex: 0x111215))
         .preferredColorScheme(.dark)
+        .onAppear { now = Date() }
         .onReceive(clock) { now = $0 }
     }
 
@@ -343,7 +344,9 @@ struct MenuBarPopoverView: View {
         let elapsed = max(0, Int(now.timeIntervalSince(refreshed)))
         if elapsed < 10 { return "just now" }
         if elapsed < 60 { return "\(elapsed)s ago" }
-        return "\(elapsed / 60)m ago"
+        let mins = elapsed / 60
+        if mins < 60 { return "\(mins)m ago" }
+        return "\(mins / 60)h ago"
     }
 }
 
