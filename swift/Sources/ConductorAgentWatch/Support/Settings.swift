@@ -73,6 +73,7 @@ struct AppSettings: Equatable {
     var customTokenLimit: Int?
     var menuBarDisplayMode: MenuBarDisplayMode = .alternate
     var menuBarCostSource: CostSource = .today
+    var menuBarShowAllAgents: Bool = false
     /// Fallback polling interval (seconds). ConductorAgentWatch-Swift extension key.
     var refreshIntervalSeconds: Int = 60
     var showDesktopWidget: Bool = true
@@ -164,6 +165,9 @@ final class SettingsManager {
            let parsed = AppSettings.CostSource(rawValue: source) {
             settings.menuBarCostSource = parsed
         }
+        if let showAll = object["menuBarShowAllAgents"] as? Bool {
+            settings.menuBarShowAllAgents = showAll
+        }
         if let interval = (object["refreshIntervalSeconds"] as? NSNumber)?.intValue, interval >= 10 {
             settings.refreshIntervalSeconds = interval
         }
@@ -208,6 +212,7 @@ final class SettingsManager {
         }
         rawDictionary["menuBarDisplayMode"] = settings.menuBarDisplayMode.rawValue
         rawDictionary["menuBarCostSource"] = settings.menuBarCostSource.rawValue
+        rawDictionary["menuBarShowAllAgents"] = settings.menuBarShowAllAgents
         rawDictionary["refreshIntervalSeconds"] = settings.refreshIntervalSeconds
         rawDictionary["showDesktopWidget"] = settings.showDesktopWidget
         rawDictionary["widgetScale"] = settings.widgetScale.rawValue

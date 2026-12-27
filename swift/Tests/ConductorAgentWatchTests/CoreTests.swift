@@ -204,11 +204,22 @@ final class CoreTests: XCTestCase {
         }
         """
         let snap = try AntigravityLimitsProvider.decode(data: Data(json.utf8))
-        XCTAssertEqual(snap.windows.count, 2)
+        XCTAssertEqual(snap.windows.count, 3)
         XCTAssertEqual(snap.fiveHour?.utilization ?? -1, 49.2, accuracy: 0.1)
         XCTAssertEqual(snap.sevenDay?.utilization ?? -1, 77.2, accuracy: 0.1)
+        XCTAssertEqual(snap.modelSpecificWeekly?.label, "Claude/GPT")
+        XCTAssertEqual(snap.modelSpecificWeekly?.utilization ?? -1, 0.0, accuracy: 0.1)
         XCTAssertNotNil(snap.fiveHour?.resetsAt)
         XCTAssertNotNil(snap.sevenDay?.resetsAt)
+    }
+
+    func testMenuBarUrgencyThresholds() {
+        XCTAssertEqual(UsageStatus(percentage: 0).label, "safe")
+        XCTAssertEqual(UsageStatus(percentage: 69.9).label, "safe")
+        XCTAssertEqual(UsageStatus(percentage: 70.0).label, "warning")
+        XCTAssertEqual(UsageStatus(percentage: 89.9).label, "warning")
+        XCTAssertEqual(UsageStatus(percentage: 90.0).label, "critical")
+        XCTAssertEqual(UsageStatus(percentage: 100.0).label, "critical")
     }
 
     func testOAuthLimitsDecodeAndNormalization() throws {

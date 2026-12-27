@@ -62,15 +62,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             widgetWindow.orderFrontRegardless()
         }
 
-        // Bind menu bar title updates
-        store.$menuBarTitle
+        // Bind menu bar title and color-coded urgency updates
+        Publishers.CombineLatest(store.$menuBarTitle, store.$menuBarUrgency)
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] title in
-                self?.statusItem?.button?.title = title
+            .sink { [weak self] title, urgency in
+                self?.applyStatusItem(title: title, urgency: urgency)
             }
             .store(in: &cancellables)
 
         store.start()
+    }
+
+    private func applyStatusItem(title: String, urgency: UsageStatus) {
+        guard let button = statusItem?.button else { return }
+        switch urgency {
+        case .safe:
+            button.contentTintColor = nil
+            button.title = title
+        case .warning:
+            button.contentTintColor = .systemOrange
+            button.attributedTitle = NSAttributedString(
+                string: title,
+                attributes: [
+                    .foregroundColor: NSColor.systemOrange,
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+                ]
+            )
+        case .critical:
+            button.contentTintColor = .systemRed
+            button.attributedTitle = NSAttributedString(
+                string: title,
+                attributes: [
+                    .foregroundColor: NSColor.systemRed,
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .bold)
+                ]
+            )
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

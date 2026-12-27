@@ -62,6 +62,7 @@ final class UsageStore: ObservableObject {
         }
     }
     @Published private(set) var menuBarTitle: String = "--"
+    @Published private(set) var menuBarUrgency: UsageStatus = .safe
     @Published private(set) var isRefreshing = false
     @Published private(set) var lastRefreshAt: Date?
     @Published private(set) var settings: AppSettings
@@ -398,16 +399,40 @@ final class UsageStore: ObservableObject {
         settings.tokenLimit(for: selectedAgent, observedMaxBlockTokens: snapshot?.maxBlockTokens ?? 0)
     }
 
-    /// Five-hour window utilization in percent: server-truth when available,
-    /// otherwise estimated from the active block vs the plan token limit.
-    func fiveHourUtilization(now: Date = Date()) -> (value: Double, isLive: Bool)? {
-        if limitsState.isLive, let window = limits?.fiveHour {
+    /// Five-hour window utilization in percent for a specific agent: server-truth
+    /// when available, otherwise estimated from the active block vs plan limit.
+    func fiveHourUtilization(for agent: AIAgent, now: Date = Date()) -> (value: Double, isLive: Bool)? {
+        let agentSnap: UsageSnapshot?
+        let agentLimits: LimitsSnapshot?
+        let isLive: Bool
+
+        switch agent {
+        case .claude:
+            agentSnap = claudeSnapshot
+            agentLimits = claudeLimits
+            isLive = claudeLimitsState.isLive
+        case .codex:
+            agentSnap = codexSnapshot
+            agentLimits = codexLimits
+            isLive = codexLimits != nil
+        case .antigravity:
+            agentSnap = antigravitySnapshot
+            agentLimits = antigravityLimits
+            isLive = antigravityLimitsState.isLive
+        }
+
+        if isLive, let window = agentLimits?.fiveHour {
             return (window.effectiveUtilization(at: now), true)
         }
-        guard let snap = snapshot else { return nil }
+        guard let snap = agentSnap else { return nil }
         guard let block = snap.activeBlock else { return (0, false) }
-        let limit = max(localTokenLimit, 1)
+        let limit = max(settings.tokenLimit(for: agent, observedMaxBlockTokens: snap.maxBlockTokens), 1)
         return (min(100, Double(block.totalTokens) / Double(limit) * 100), false)
+    }
+
+    /// Five-hour window utilization in percent for the selected agent.
+    func fiveHourUtilization(now: Date = Date()) -> (value: Double, isLive: Bool)? {
+        fiveHourUtilization(for: selectedAgent, now: now)
     }
 
     /// Local estimation gauge fallback when server data is missing.
@@ -471,29 +496,53 @@ final class UsageStore: ObservableObject {
 
     private func updateMenuBarTitle() {
         menuBarTitle = computeMenuBarTitle()
+        if settings.menuBarShowAllAgents {
+            let maxUtil = AIAgent.allCases
+                .compactMap { fiveHourUtilization(for: $0)?.value }
+                .max() ?? 0
+            menuBarUrgency = UsageStatus(percentage: maxUtil)
+        } else {
+            let util = fiveHourUtilization()?.value ?? 0
+            menuBarUrgency = UsageStatus(percentage: util)
+        }
     }
 
     private func computeMenuBarTitle() -> String {
+        if settings.menuBarShowAllAgents {
+            let showCost = settings.menuBarDisplayMode == .cost ||
+                (settings.menuBarDisplayMode == .alternate && alternateShowsCost)
+            return AIAgent.allCases.map { agent in
+                let metric = showCost ? costTitle(for: agent) : percentageTitle(for: agent)
+                return "\(agent.abbreviation) \(metric)"
+            }.joined(separator: " · ")
+        }
+
         let metric: String
         switch settings.menuBarDisplayMode {
         case .percentage:
-            metric = percentageTitle()
+            metric = percentageTitle(for: selectedAgent)
         case .cost:
-            metric = costTitle()
+            metric = costTitle(for: selectedAgent)
         case .alternate:
-            metric = alternateShowsCost ? costTitle() : percentageTitle()
+            metric = alternateShowsCost ? costTitle(for: selectedAgent) : percentageTitle(for: selectedAgent)
         }
         return "\(selectedAgent.abbreviation): \(metric)"
     }
 
-    private func percentageTitle() -> String {
-        guard let (value, _) = fiveHourUtilization() else { return "--" }
+    private func percentageTitle(for agent: AIAgent) -> String {
+        guard let (value, _) = fiveHourUtilization(for: agent) else { return "--" }
         let warning = value >= 90 ? " ⚠" : ""
         return "\(Int(value.rounded()))%\(warning)"
     }
 
-    private func costTitle() -> String {
-        guard let snap = snapshot else { return "--" }
+    private func costTitle(for agent: AIAgent) -> String {
+        let snap: UsageSnapshot?
+        switch agent {
+        case .claude:      snap = claudeSnapshot
+        case .codex:       snap = codexSnapshot
+        case .antigravity: snap = antigravitySnapshot
+        }
+        guard let snap else { return "--" }
         let cost: Double
         switch settings.menuBarCostSource {
         case .today: cost = snap.todayCost

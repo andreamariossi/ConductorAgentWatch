@@ -108,13 +108,16 @@ struct DashboardView: View {
                 )
             }
 
-            // Side-by-side 5h Session & 7d Weekly rings
-            HStack(spacing: 12) {
+            // Side-by-side 5h Session, 7d Weekly, and optional 3rd-party / model-specific ring
+            let hasThirdRing = store.limitsState.isLive && store.limits?.modelSpecificWeekly != nil
+            let ringDiameter: CGFloat = hasThirdRing ? 94 : 112
+            HStack(spacing: hasThirdRing ? 8 : 12) {
                 compactRing(
                     percentage: sessionResult.value,
                     gradient: sessionResult.isLive ? UsageStatus(percentage: sessionResult.value).gradient : store.selectedAgent.ringGradient,
                     label: "5h Session",
-                    subtitle: sessionSub
+                    subtitle: sessionSub,
+                    diameter: ringDiameter
                 )
                 .help("5-hour rate limit utilization (server-truth when live, otherwise estimated vs \(Format.tokens(store.localTokenLimit)) token limit).")
 
@@ -124,17 +127,19 @@ struct DashboardView: View {
                         ? UsageStatus(percentage: weekly.value).gradient
                         : LinearGradient(colors: [Color(hex: 0xA855F7), Color(hex: 0x6366F1)], startPoint: .leading, endPoint: .trailing),
                     label: weekly.isLive ? "7d Weekly" : "7d Est.",
-                    subtitle: weekly.subtitle
+                    subtitle: weekly.subtitle,
+                    diameter: ringDiameter
                 )
                 .help("7-day quota utilization across all models.")
 
                 if store.limitsState.isLive, let modelWeekly = store.limits?.modelSpecificWeekly {
-                    let sub = modelWeekly.resetsAt.flatMap { $0.timeIntervalSinceNow > 0 ? "in \(Format.duration($0.timeIntervalSinceNow))" : nil } ?? "model cap"
+                    let sub = modelWeekly.resetsAt.flatMap { $0.timeIntervalSince(now) > 0 ? "in \(Format.duration($0.timeIntervalSince(now)))" : nil } ?? "7d pool"
                     compactRing(
-                        percentage: modelWeekly.utilization,
-                        gradient: UsageStatus(percentage: modelWeekly.utilization).gradient,
+                        percentage: modelWeekly.effectiveUtilization(at: now),
+                        gradient: UsageStatus(percentage: modelWeekly.effectiveUtilization(at: now)).gradient,
                         label: modelWeekly.label,
-                        subtitle: sub
+                        subtitle: sub,
+                        diameter: ringDiameter
                     )
                 }
             }
@@ -178,7 +183,8 @@ struct DashboardView: View {
         percentage: Double,
         gradient: LinearGradient,
         label: String,
-        subtitle: String
+        subtitle: String,
+        diameter: CGFloat = 112
     ) -> some View {
         VStack(spacing: 6) {
             ZStack {
@@ -190,7 +196,7 @@ struct DashboardView: View {
                     .rotationEffect(.degrees(-90))
                 VStack(spacing: 1) {
                     Text("\(Int(percentage.rounded()))%")
-                        .font(.firaCode(22, weight: .bold))
+                        .font(.firaCode(diameter < 100 ? 19 : 22, weight: .bold))
                         .foregroundStyle(Color.neutral100)
                     Text(label)
                         .font(.firaCode(9, weight: .medium))
@@ -198,7 +204,7 @@ struct DashboardView: View {
                         .lineLimit(1)
                 }
             }
-            .frame(width: 112, height: 112)
+            .frame(width: diameter, height: diameter)
 
             Text(subtitle)
                 .font(.firaCode(10))

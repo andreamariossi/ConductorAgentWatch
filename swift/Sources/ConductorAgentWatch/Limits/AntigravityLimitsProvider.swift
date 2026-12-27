@@ -163,18 +163,18 @@ final class AntigravityLimitsProvider: LimitsProvider {
             }
         }
 
-        // Optionally include 3rd-party pool (Claude & GPT in Antigravity) if any quota was used
+        // Always include the 3rd-party pool (Claude & GPT in Antigravity) when present
+        // so users can see both Gemini and Claude/GPT headroom side by side.
         if let thirdParty = groups.first(where: { $0.name != geminiGroup.name }) {
             if let weekly3p = (thirdParty.buckets ?? []).first(where: { ($0.window ?? "").lowercased() == "weekly" }),
-               let remaining = weekly3p.remaining_fraction,
-               remaining < 0.999 {
+               let remaining = weekly3p.remaining_fraction {
                 let usedPercent = min(100, max(0, (1.0 - remaining) * 100.0))
                 let resetsAt: Date? = weekly3p.reset_time
                     .flatMap(ISO8601.parse)
                     .flatMap { $0.timeIntervalSince1970 > 1 ? $0 : nil }
                 windows.append(LimitWindow(
                     key: "seven_day_opus",
-                    label: "Weekly (Claude/GPT)",
+                    label: "Claude/GPT",
                     utilization: usedPercent,
                     resetsAt: resetsAt
                 ))

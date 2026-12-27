@@ -37,7 +37,7 @@ struct LimitsSnapshot: Codable, Equatable {
     /// The most relevant model-specific weekly window, when present.
     var modelSpecificWeekly: LimitWindow? {
         for key in ["seven_day_opus", "seven_day_sonnet"] {
-            if let w = window(key: key), w.utilization > 0 || w.resetsAt != nil {
+            if let w = window(key: key), w.utilization > 0 || w.resetsAt != nil || w.label.contains("Claude/GPT") {
                 return w
             }
         }
