@@ -6,6 +6,7 @@ class WidgetWindow: NSPanel, NSWindowDelegate {
     private var cancellables = Set<AnyCancellable>()
     private let store: UsageStore
     private var lastScale: AppSettings.WidgetScale?
+    private var moveSaveWorkItem: DispatchWorkItem?
     
     init(store: UsageStore) {
         self.store = store
@@ -99,14 +100,20 @@ class WidgetWindow: NSPanel, NSWindowDelegate {
 
     func windowDidMove(_ notification: Notification) {
         let origin = self.frame.origin
-        if let sx = store.settings.widgetX, let sy = store.settings.widgetY,
-           abs(sx - origin.x) <= 1 && abs(sy - origin.y) <= 1 {
-            return
+        moveSaveWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            if let sx = self.store.settings.widgetX, let sy = self.store.settings.widgetY,
+               abs(sx - origin.x) <= 1 && abs(sy - origin.y) <= 1 {
+                return
+            }
+            var s = self.store.settings
+            s.widgetX = origin.x
+            s.widgetY = origin.y
+            self.store.updateSettings(s)
         }
-        var s = store.settings
-        s.widgetX = origin.x
-        s.widgetY = origin.y
-        store.updateSettings(s)
+        moveSaveWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
     }
     
     override var canBecomeKey: Bool {

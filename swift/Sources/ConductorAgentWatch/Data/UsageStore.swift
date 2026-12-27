@@ -302,9 +302,14 @@ final class UsageStore: ObservableObject {
 
     func updateSettings(_ newSettings: AppSettings) {
         guard newSettings != settings else { return }
+        let needsTimerReschedule =
+            newSettings.refreshIntervalSeconds != settings.refreshIntervalSeconds ||
+            newSettings.menuBarDisplayMode != settings.menuBarDisplayMode
         settings = newSettings
         settingsManager.save(newSettings)
-        rescheduleTimers()
+        if needsTimerReschedule {
+            rescheduleTimers()
+        }
         updateMenuBarTitle()
     }
 

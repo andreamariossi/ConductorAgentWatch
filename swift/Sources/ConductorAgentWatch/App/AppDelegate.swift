@@ -92,7 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let makeVisible = !widgetWindow.isVisible
         if makeVisible {
             NSApp.activate(ignoringOtherApps: true)
-            widgetWindow.orderFrontRegardless()
+            widgetWindow.makeKeyAndOrderFront(nil)
         } else {
             widgetWindow.orderOut(nil)
         }
