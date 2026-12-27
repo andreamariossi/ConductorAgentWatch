@@ -226,6 +226,20 @@ final class CoreTests: XCTestCase {
         XCTAssertNotNil(snap.fiveHour?.resetsAt)
     }
 
+    func testLimitsSnapshotCodableRoundTrip() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let original = LimitsSnapshot(
+            windows: [
+                LimitWindow(key: "five_hour", label: "5-hour session", utilization: 42.5, resetsAt: now.addingTimeInterval(3600)),
+                LimitWindow(key: "seven_day", label: "Weekly", utilization: 19.0, resetsAt: now.addingTimeInterval(86400))
+            ],
+            fetchedAt: now
+        )
+        let encoded = try JSONEncoder().encode(original)
+        let decoded = try JSONDecoder().decode(LimitsSnapshot.self, from: encoded)
+        XCTAssertEqual(decoded, original)
+    }
+
     func testExpiredLimitWindowResetsToZero() {
         let now = Date()
         let expired = LimitWindow(key: "five_hour", label: "5h", utilization: 88, resetsAt: now.addingTimeInterval(-60))

@@ -51,7 +51,9 @@ final class OAuthLimitsProvider: LimitsProvider {
         switch http.statusCode {
         case 200: break
         case 401, 403: throw LimitsError.unauthorized
-        case 429: throw LimitsError.rateLimited
+        case 429:
+            let retryAfter = http.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init)
+            throw LimitsError.rateLimited(retryAfter: retryAfter)
         default: throw LimitsError.badStatus(http.statusCode)
         }
 

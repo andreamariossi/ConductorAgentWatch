@@ -73,8 +73,11 @@ final class UsageStore: ObservableObject {
     private let antigravityLimitsProvider: LimitsProvider
     private let notifier = Notifier()
     private let settingsManager = SettingsManager.shared
+    private let claudeLimitsCacheURL: URL = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".conductoragentwatch/claude-limits-cache.json")
 
     private var watcher: FileWatcher?
+    private var lastClaudeEntriesCount: Int = 0
     private var fallbackTimer: Timer?
     private var limitsTimer: Timer?
     private var alternateTimer: Timer?
@@ -103,6 +106,15 @@ final class UsageStore: ObservableObject {
         self.limitsProvider = limitsProvider
         self.antigravityLimitsProvider = antigravityLimitsProvider
         self.settings = settingsManager.load()
+
+        // Restore recent cached Claude live limits so a restart during a 429
+        // still shows accurate live 5h/7d gauges immediately.
+        if let cached = Self.loadCachedLimits(from: claudeLimitsCacheURL),
+           Date().timeIntervalSince(cached.fetchedAt) < 30 * 60,
+           !(cached.fiveHour?.isExpired() ?? false) {
+            self.claudeLimits = cached
+            self.claudeLimitsState = .live
+        }
     }
 
     // MARK: - Lifecycle
@@ -152,6 +164,8 @@ final class UsageStore: ObservableObject {
         }
 
         limitsTimer?.invalidate()
+        // Poll Antigravity every 2m (local agy CLI, zero rate-limit risk) and
+        // Claude at most every 10m (respecting Anthropic's strict /api/oauth/usage limits).
         limitsTimer = Timer.scheduledTimer(withTimeInterval: 120, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.refreshLimits()
@@ -173,18 +187,15 @@ final class UsageStore: ObservableObject {
 
     private func fileActivityDetected() {
         refreshUsage()
-        // Server-side Claude usage likely moved too; refresh limits if the Claude cache is stale-ish.
-        if let fetched = claudeLimits?.fetchedAt, Date().timeIntervalSince(fetched) > 30 {
-            refreshLimits()
-        } else if claudeLimits == nil {
-            refreshLimits()
-        }
-        // Same for Antigravity live limits via `agy /usage`.
+        // Refresh Antigravity live limits via local `agy /usage` if older than 30s.
         if let fetched = antigravityLimits?.fetchedAt, Date().timeIntervalSince(fetched) > 30 {
             refreshAntigravityLimits()
         } else if antigravityLimits == nil {
             refreshAntigravityLimits()
         }
+        // Note: Claude live limits are refreshed inside refreshUsage() ONLY when
+        // Claude's own transcript entry count actually increased, preventing
+        // Antigravity/Codex activity from triggering Claude 429 rate limits.
     }
 
     // MARK: - Refresh
@@ -216,6 +227,12 @@ final class UsageStore: ObservableObject {
             self.codexLimits         = codexResult.limits
             self.antigravitySnapshot = agi
             
+            let claudeChanged = snap.totalEntries != self.lastClaudeEntriesCount && self.lastClaudeEntriesCount > 0
+            self.lastClaudeEntriesCount = snap.totalEntries
+            if claudeChanged {
+                self.refreshLimits(minAge: 180)
+            }
+            
             let newActivities = [claudeActivity, codexActivity, agiActivity]
             self.activities = newActivities
             self.processActivityTransitions(newActivities: newActivities)
@@ -244,12 +261,13 @@ final class UsageStore: ObservableObject {
         }
     }
 
-    func refreshLimits(force: Bool = false) {
+    func refreshLimits(force: Bool = false, minAge: TimeInterval = 10 * 60) {
         guard !limitsTaskRunning else { return }
         let now = Date()
         if !force {
             if now < limitsBackoffUntil { return }
-            if let fetched = claudeLimits?.fetchedAt, now.timeIntervalSince(fetched) < 110 { return }
+            // Anthropic aggressively rate-limits /api/oauth/usage; keep background polls >= minAge apart.
+            if let fetched = claudeLimits?.fetchedAt, now.timeIntervalSince(fetched) < minAge { return }
         }
         limitsTaskRunning = true
         Task {
@@ -258,6 +276,7 @@ final class UsageStore: ObservableObject {
                 self.claudeLimits = snap
                 self.claudeLimitsState = .live
                 self.limitsBackoffUntil = .distantPast
+                Self.saveCachedLimits(snap, to: self.claudeLimitsCacheURL)
                 if let fiveHour = snap.fiveHour {
                     self.fiveHourHistory.append((snap.fetchedAt, fiveHour.utilization))
                     if self.fiveHourHistory.count > 2 {
@@ -279,11 +298,13 @@ final class UsageStore: ObservableObject {
                 case .unauthorized:
                     self.claudeLimitsState = .estimated(reason: error.description)
                     self.limitsBackoffUntil = Date().addingTimeInterval(15 * 60)
-                case .rateLimited:
+                case .rateLimited(let retryAfter):
                     if !hasFreshLiveCache {
                         self.claudeLimitsState = .estimated(reason: error.description)
                     }
-                    self.limitsBackoffUntil = Date().addingTimeInterval(10 * 60)
+                    // Respect Retry-After but enforce at least a 10-minute cooldown (handles server Retry-After: 0 glitches).
+                    let wait = max(10 * 60, retryAfter ?? 0)
+                    self.limitsBackoffUntil = Date().addingTimeInterval(wait)
                 case .noCredentials:
                     self.claudeLimitsState = .estimated(reason: error.description)
                     self.limitsBackoffUntil = Date().addingTimeInterval(10 * 60)
@@ -302,6 +323,16 @@ final class UsageStore: ObservableObject {
             self.limitsTaskRunning = false
             self.didUpdate()
         }
+    }
+
+    private static func saveCachedLimits(_ snapshot: LimitsSnapshot, to url: URL) {
+        guard let data = try? JSONEncoder().encode(snapshot) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    private static func loadCachedLimits(from url: URL) -> LimitsSnapshot? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(LimitsSnapshot.self, from: data)
     }
 
     func refreshAntigravityLimits(force: Bool = false) {
