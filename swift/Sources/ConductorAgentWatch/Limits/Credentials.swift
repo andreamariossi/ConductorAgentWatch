@@ -33,24 +33,34 @@ enum ClaudeCredentials {
         lock.unlock()
         if blocked { return nil }
 
-        guard let data = runSecurityTool(),
-              let token = parseToken(from: data)
-        else {
-            lock.lock()
-            keychainNegativeUntil = Date().addingTimeInterval(negativeCacheInterval)
-            lock.unlock()
-            return nil
+        // Prefer the current macOS user account (`-a NSUserName()`) so stale
+        // Keychain items under other account names don't shadow a fresh login.
+        let currentUser = NSUserName()
+        let queries: [[String]] = [
+            ["find-generic-password", "-s", "Claude Code-credentials", "-a", currentUser, "-w"],
+            ["find-generic-password", "-s", "Claude Code-credentials", "-w"]
+        ]
+
+        for args in queries {
+            if let data = runSecurityTool(arguments: args),
+               let token = parseToken(from: data) {
+                return token
+            }
         }
-        return token
+
+        lock.lock()
+        keychainNegativeUntil = Date().addingTimeInterval(negativeCacheInterval)
+        lock.unlock()
+        return nil
     }
 
     /// Runs `security find-generic-password -w` with a hard timeout, killing the
     /// process if the keychain authorization prompt keeps it blocked. stdout is
     /// drained on a separate queue so a full pipe cannot deadlock the child.
-    private static func runSecurityTool() -> Data? {
+    private static func runSecurityTool(arguments: [String]) -> Data? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/security")
-        process.arguments = ["find-generic-password", "-s", "Claude Code-credentials", "-w"]
+        process.arguments = arguments
         let stdout = Pipe()
         process.standardOutput = stdout
         process.standardError = FileHandle.nullDevice
