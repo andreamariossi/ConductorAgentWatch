@@ -87,11 +87,11 @@ struct AppSettings: Equatable {
     func tokenLimit(for agent: AIAgent, observedMaxBlockTokens: Int) -> Int {
         switch plan {
         case .pro:
-            return agent == .claude ? 7_000 : (agent == .antigravity ? 800_000 : 100_000_000)
+            return agent == .claude ? 7_000 : (agent == .antigravity ? 170_000 : 100_000_000)
         case .max5:
-            return agent == .claude ? 35_000 : (agent == .antigravity ? 4_000_000 : 250_000_000)
+            return agent == .claude ? 35_000 : (agent == .antigravity ? 850_000 : 250_000_000)
         case .max20:
-            return agent == .claude ? 140_000 : (agent == .antigravity ? 16_000_000 : 500_000_000)
+            return agent == .claude ? 140_000 : (agent == .antigravity ? 3_400_000 : 500_000_000)
         case .custom:
             return max(customTokenLimit ?? 7_000, 1)
         case .auto:
@@ -103,7 +103,9 @@ struct AppSettings: Equatable {
                 if observed <= 140_000 { return 140_000 }
                 return observed
             case .antigravity:
-                return max(800_000, observed)
+                // Calibrated against Google AI Pro's real 5h & 7d quotas using
+                // compact transcript.jsonl character-based token estimates.
+                return 170_000
             case .codex:
                 return max(100_000_000, observed)
             }

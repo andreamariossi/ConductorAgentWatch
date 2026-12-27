@@ -108,8 +108,8 @@ final class CoreTests: XCTestCase {
     func testTokenLimitFallbacks() {
         var settings = AppSettings()
         settings.plan = .auto
-        XCTAssertEqual(settings.tokenLimit(for: .antigravity, observedMaxBlockTokens: 200_000), 800_000)
-        XCTAssertEqual(settings.tokenLimit(for: .antigravity, observedMaxBlockTokens: 1_200_000), 1_200_000)
+        XCTAssertEqual(settings.tokenLimit(for: .antigravity, observedMaxBlockTokens: 200_000), 170_000)
+        XCTAssertEqual(settings.tokenLimit(for: .antigravity, observedMaxBlockTokens: 1_200_000), 170_000)
         XCTAssertEqual(settings.tokenLimit(for: .codex, observedMaxBlockTokens: 50_000_000), 100_000_000)
 
         settings.plan = .custom
