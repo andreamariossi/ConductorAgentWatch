@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var statusItem: NSStatusItem?
+    private var popover: NSPopover?
     private var widgetWindow: WidgetWindow?
     private var store: UsageStore?
     private var cancellables = Set<AnyCancellable>()
@@ -54,6 +55,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 button.imagePosition = .imageLeft
             }
         }
+
+        // Initialize the AgentBar-inspired menu bar popover
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.animates = true
+        popover.contentViewController = NSHostingController(
+            rootView: MenuBarPopoverView(
+                onOpenWidget: { [weak self] agent, tab in
+                    self?.openWidget(agent: agent, tab: tab)
+                },
+                onQuit: { [weak self] in
+                    self?.quit()
+                }
+            ).environmentObject(store)
+        )
+        self.popover = popover
 
         // Initialize and show the widget window on launch
         let widgetWindow = WidgetWindow(store: store)
@@ -108,9 +125,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func statusItemClicked(_ sender: Any?) {
         if NSApp.currentEvent?.type == .rightMouseUp {
+            popover?.performClose(nil)
             showContextMenu()
         } else {
-            toggleWidget()
+            togglePopover()
+        }
+    }
+
+    private func togglePopover() {
+        guard let popover, let button = statusItem?.button else { return }
+        if popover.isShown {
+            popover.performClose(nil)
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            popover.contentViewController?.view.window?.makeKey()
+        }
+    }
+
+    private func openWidget(agent: AIAgent?, tab: AppTab?) {
+        popover?.performClose(nil)
+        if let agent {
+            store?.selectedAgent = agent
+        }
+        if let tab {
+            store?.requestedTab = tab
+        }
+        guard let widgetWindow else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        widgetWindow.makeKeyAndOrderFront(nil)
+        if let store = store, !store.settings.showDesktopWidget {
+            var s = store.settings
+            s.showDesktopWidget = true
+            store.updateSettings(s)
         }
     }
 

@@ -63,6 +63,7 @@ final class UsageStore: ObservableObject {
     }
     @Published private(set) var menuBarTitle: String = "--"
     @Published private(set) var menuBarUrgency: UsageStatus = .safe
+    @Published var requestedTab: AppTab? = nil
     @Published private(set) var isRefreshing = false
     @Published private(set) var lastRefreshAt: Date?
     @Published private(set) var settings: AppSettings
