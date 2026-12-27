@@ -112,7 +112,7 @@ struct AgentCompactCard: View {
         case .codex:
             return store.codexLimits != nil ? ("LIVE", .safeFrom) : ("EST", Color(hex: 0x38BDF8))
         case .antigravity:
-            return ("EST", Color(hex: 0x38BDF8))
+            return store.antigravityLimitsState.isLive ? ("LIVE", .safeFrom) : ("EST", Color(hex: 0x38BDF8))
         }
     }
 
@@ -128,7 +128,9 @@ struct AgentCompactCard: View {
                 return min(1.0, max(0.0, window.effectiveUtilization(at: now) / 100.0))
             }
         case .antigravity:
-            break
+            if store.antigravityLimitsState.isLive, let window = store.antigravityLimits?.fiveHour {
+                return min(1.0, max(0.0, window.effectiveUtilization(at: now) / 100.0))
+            }
         }
 
         guard let s = agentSnapshot, let block = s.activeBlock else { return 0 }
@@ -149,7 +151,10 @@ struct AgentCompactCard: View {
                 return remaining > 0 ? "resets in \(Format.duration(remaining))" : "resetting…"
             }
         case .antigravity:
-            break
+            if store.antigravityLimitsState.isLive, let window = store.antigravityLimits?.fiveHour, let resetsAt = window.resetsAt {
+                let remaining = resetsAt.timeIntervalSince(now)
+                return remaining > 0 ? "resets in \(Format.duration(remaining))" : "resetting…"
+            }
         }
 
         guard let s = agentSnapshot else { return "—" }
@@ -177,7 +182,9 @@ struct AgentCompactCard: View {
                 return min(1.0, max(0.0, window.effectiveUtilization(at: now) / 100.0))
             }
         case .antigravity:
-            break
+            if store.antigravityLimitsState.isLive, let window = store.antigravityLimits?.sevenDay {
+                return min(1.0, max(0.0, window.effectiveUtilization(at: now) / 100.0))
+            }
         }
 
         guard let s = agentSnapshot else { return 0 }
@@ -202,7 +209,10 @@ struct AgentCompactCard: View {
                 if remaining > 0 { resetPrefix = "resets in \(Format.duration(remaining))" }
             }
         case .antigravity:
-            break
+            if store.antigravityLimitsState.isLive, let resetsAt = store.antigravityLimits?.sevenDay?.resetsAt {
+                let remaining = resetsAt.timeIntervalSince(now)
+                if remaining > 0 { resetPrefix = "resets in \(Format.duration(remaining))" }
+            }
         }
 
         guard let s = agentSnapshot else { return resetPrefix ?? "—" }

@@ -177,6 +177,40 @@ final class CoreTests: XCTestCase {
 
     // MARK: - Limits Decoding & Expiration
 
+    func testAntigravityLiveLimitsDecode() throws {
+        let json = """
+        {
+          "status": "SUCCESS",
+          "command": {
+            "name": "usage",
+            "data": {
+              "groups": [
+                {
+                  "name": "Gemini Models",
+                  "buckets": [
+                    { "id": "gemini-weekly", "window": "weekly", "remaining_fraction": 0.228, "reset_time": "2026-12-27T15:41:01Z" },
+                    { "id": "gemini-5h", "window": "5h", "remaining_fraction": 0.508, "reset_time": "2026-12-27T14:31:20Z" }
+                  ]
+                },
+                {
+                  "name": "Claude and GPT models",
+                  "buckets": [
+                    { "id": "3p-weekly", "window": "weekly", "remaining_fraction": 1.0, "reset_time": "1970-01-01T00:00:00Z" }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+        """
+        let snap = try AntigravityLimitsProvider.decode(data: Data(json.utf8))
+        XCTAssertEqual(snap.windows.count, 2)
+        XCTAssertEqual(snap.fiveHour?.utilization ?? -1, 49.2, accuracy: 0.1)
+        XCTAssertEqual(snap.sevenDay?.utilization ?? -1, 77.2, accuracy: 0.1)
+        XCTAssertNotNil(snap.fiveHour?.resetsAt)
+        XCTAssertNotNil(snap.sevenDay?.resetsAt)
+    }
+
     func testOAuthLimitsDecodeAndNormalization() throws {
         let json = """
         {

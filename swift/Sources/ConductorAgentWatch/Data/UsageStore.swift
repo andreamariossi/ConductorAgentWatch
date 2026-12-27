@@ -35,6 +35,8 @@ final class UsageStore: ObservableObject {
     @Published private(set) var claudeLimits: LimitsSnapshot?
     @Published private(set) var claudeLimitsState: LimitsState = .estimated(reason: "not fetched yet")
     @Published private(set) var codexLimits: LimitsSnapshot?
+    @Published private(set) var antigravityLimits: LimitsSnapshot?
+    @Published private(set) var antigravityLimitsState: LimitsState = .estimated(reason: "not fetched yet")
 
     var snapshot: UsageSnapshot? {
         switch selectedAgent {
@@ -48,7 +50,7 @@ final class UsageStore: ObservableObject {
         switch selectedAgent {
         case .claude:      return claudeLimits
         case .codex:       return codexLimits
-        case .antigravity: return nil
+        case .antigravity: return antigravityLimits
         }
     }
 
@@ -56,7 +58,7 @@ final class UsageStore: ObservableObject {
         switch selectedAgent {
         case .claude:      return claudeLimitsState
         case .codex:       return codexLimits != nil ? .live : .estimated(reason: "no Codex sessions found")
-        case .antigravity: return .estimated(reason: "no live limits for Antigravity")
+        case .antigravity: return antigravityLimitsState
         }
     }
     @Published private(set) var menuBarTitle: String = "--"
@@ -68,6 +70,7 @@ final class UsageStore: ObservableObject {
     private let codexScanner = CodexScanner()
     private let antigravityScanner = AntigravityScanner()
     private let limitsProvider: LimitsProvider
+    private let antigravityLimitsProvider: LimitsProvider
     private let notifier = Notifier()
     private let settingsManager = SettingsManager.shared
 
@@ -79,7 +82,9 @@ final class UsageStore: ObservableObject {
 
     private var usageTaskRunning = false
     private var limitsTaskRunning = false
+    private var antigravityLimitsTaskRunning = false
     private var limitsBackoffUntil = Date.distantPast
+    private var antigravityLimitsBackoffUntil = Date.distantPast
 
     /// Last two five-hour utilization readings, used for the slope-based
     /// "you'll hit the limit at HH:mm" prediction.
@@ -91,8 +96,12 @@ final class UsageStore: ObservableObject {
         .antigravity: .idle
     ]
 
-    init(limitsProvider: LimitsProvider = OAuthLimitsProvider()) {
+    init(
+        limitsProvider: LimitsProvider = OAuthLimitsProvider(),
+        antigravityLimitsProvider: LimitsProvider = AntigravityLimitsProvider()
+    ) {
         self.limitsProvider = limitsProvider
+        self.antigravityLimitsProvider = antigravityLimitsProvider
         self.settings = settingsManager.load()
     }
 
@@ -101,6 +110,7 @@ final class UsageStore: ObservableObject {
     func start() {
         refreshUsage()
         refreshLimits(force: true)
+        refreshAntigravityLimits(force: true)
 
         var watchPaths = UsageDataSource.discoverRoots().map(\.path)
         let fm = FileManager.default
@@ -143,7 +153,10 @@ final class UsageStore: ObservableObject {
 
         limitsTimer?.invalidate()
         limitsTimer = Timer.scheduledTimer(withTimeInterval: 120, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.refreshLimits() }
+            Task { @MainActor [weak self] in
+                self?.refreshLimits()
+                self?.refreshAntigravityLimits()
+            }
         }
 
         alternateTimer?.invalidate()
@@ -165,6 +178,12 @@ final class UsageStore: ObservableObject {
             refreshLimits()
         } else if claudeLimits == nil {
             refreshLimits()
+        }
+        // Same for Antigravity live limits via `agy /usage`.
+        if let fetched = antigravityLimits?.fetchedAt, Date().timeIntervalSince(fetched) > 30 {
+            refreshAntigravityLimits()
+        } else if antigravityLimits == nil {
+            refreshAntigravityLimits()
         }
     }
 
@@ -285,10 +304,36 @@ final class UsageStore: ObservableObject {
         }
     }
 
+    func refreshAntigravityLimits(force: Bool = false) {
+        guard !antigravityLimitsTaskRunning else { return }
+        let now = Date()
+        if !force {
+            if now < antigravityLimitsBackoffUntil { return }
+            if let fetched = antigravityLimits?.fetchedAt, now.timeIntervalSince(fetched) < 60 { return }
+        }
+        antigravityLimitsTaskRunning = true
+        Task {
+            do {
+                let snap = try await antigravityLimitsProvider.fetch()
+                self.antigravityLimits = snap
+                self.antigravityLimitsState = .live
+                self.antigravityLimitsBackoffUntil = .distantPast
+            } catch {
+                if self.antigravityLimits == nil {
+                    self.antigravityLimitsState = .estimated(reason: error.localizedDescription)
+                }
+                self.antigravityLimitsBackoffUntil = Date().addingTimeInterval(5 * 60)
+            }
+            self.antigravityLimitsTaskRunning = false
+            self.didUpdate()
+        }
+    }
+
     func manualRefresh() {
         ClaudeCredentials.resetNegativeCache()
         refreshUsage()
         refreshLimits(force: true)
+        refreshAntigravityLimits(force: true)
     }
 
     private func didUpdate() {

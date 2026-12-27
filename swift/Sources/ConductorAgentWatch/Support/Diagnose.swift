@@ -82,7 +82,23 @@ enum Diagnose {
             }
 
             print("")
-            print("Limits endpoint:")
+            print("Antigravity live limits (agy /usage):")
+            let agProvider = AntigravityLimitsProvider()
+            do {
+                let limits = try await agProvider.fetch()
+                for window in limits.windows {
+                    let reset = window.resetsAt.map {
+                        "resets in \(Format.duration($0.timeIntervalSinceNow))"
+                    } ?? "no reset time"
+                    print(String(format: "  %@ [%@]: %.1f%%, %@",
+                                 window.label, window.key, window.utilization, reset))
+                }
+            } catch {
+                print("  unavailable: \(error)")
+            }
+
+            print("")
+            print("Claude limits endpoint:")
             let provider = OAuthLimitsProvider()
             do {
                 let limits = try await provider.fetch()
