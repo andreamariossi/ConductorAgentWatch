@@ -365,6 +365,7 @@ actor CodexScanner {
         
         let decoder = JSONDecoder()
         var hasToolUse = false
+        var sawLatestResponse = false
         var toolUseName = ""
         var toolUseDetails = ""
         
@@ -372,7 +373,7 @@ actor CodexScanner {
             guard let data = line.data(using: .utf8),
                   let obj = try? decoder.decode(CodexActivityEvent.self, from: data) else { continue }
             
-            if obj.type == "turn_context", let cwd = obj.payload?.cwd {
+            if obj.type == "turn_context", let cwd = obj.payload?.cwd, project == "unknown" {
                 project = URL(fileURLWithPath: cwd).lastPathComponent
             }
             if obj.type == "response_item", let payload = obj.payload {
@@ -383,15 +384,20 @@ actor CodexScanner {
                         }
                     }
                 }
-                if payload.role == "assistant", let content = payload.content, !hasToolUse {
-                    for item in content {
-                        if let calls = item.tool_calls {
-                            for call in calls {
-                                if let name = call.function?.name {
-                                    hasToolUse = true
-                                    toolUseName = name
-                                    toolUseDetails = call.function?.arguments ?? ""
-                                    break
+                if !sawLatestResponse {
+                    if payload.type == "function_call_output" || payload.role == "tool" {
+                        sawLatestResponse = true
+                    } else if payload.role == "assistant", let content = payload.content {
+                        sawLatestResponse = true
+                        for item in content {
+                            if let calls = item.tool_calls {
+                                for call in calls {
+                                    if let name = call.function?.name {
+                                        hasToolUse = true
+                                        toolUseName = name
+                                        toolUseDetails = call.function?.arguments ?? ""
+                                        break
+                                    }
                                 }
                             }
                         }
@@ -622,7 +628,8 @@ actor AntigravityScanner {
         }
         
         let lines = UsageDataSource.readLastLines(url: url)
-        let project = "Usage Monitor"
+        let convID = url.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().lastPathComponent
+        let project = String(convID.prefix(8))
         var task = "General Task"
         var activeScript: String? = nil
         var state: AgentActivityState = .idle
@@ -653,11 +660,13 @@ actor AntigravityScanner {
             guard let data = line.data(using: .utf8),
                   let obj = try? decoder.decode(AntigravityLine.self, from: data) else { continue }
             
-            if obj.type == "USER_INPUT", let content = obj.content, task == "General Task" {
+            if obj.type == "USER_INPUT", let content = obj.content {
                 task = content
-            }
-            if obj.type == "PLANNER_RESPONSE" {
-                if let calls = obj.tool_calls {
+                hasToolUse = false
+            } else if obj.type == "TOOL_RESPONSE" || obj.type == "SYSTEM" || obj.type == "USER" {
+                hasToolUse = false
+            } else if obj.type == "PLANNER_RESPONSE" {
+                if let calls = obj.tool_calls, !calls.isEmpty {
                     hasToolUse = true
                     for call in calls {
                         if let name = call.name {
@@ -665,9 +674,9 @@ actor AntigravityScanner {
                             toolUseDetails = call.args?.CommandLine ?? call.args?.TargetFile ?? call.args?.AbsolutePath ?? ""
                         }
                     }
+                } else {
+                    hasToolUse = false
                 }
-            } else if obj.type == "SYSTEM" || obj.type == "USER" {
-                hasToolUse = false
             }
         }
         
