@@ -77,6 +77,10 @@ struct RootView: View {
         )
         .preferredColorScheme(.dark)
         .onReceive(clock) { now = $0 }
+        .onReceive(store.$requestedTab.compactMap { $0 }) { tab in
+            selectedTab = tab
+            store.requestedTab = nil
+        }
     }
 
     // MARK: - Header

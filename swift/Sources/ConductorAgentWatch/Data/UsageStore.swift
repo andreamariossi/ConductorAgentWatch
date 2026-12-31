@@ -35,6 +35,8 @@ final class UsageStore: ObservableObject {
     @Published private(set) var claudeLimits: LimitsSnapshot?
     @Published private(set) var claudeLimitsState: LimitsState = .estimated(reason: "not fetched yet")
     @Published private(set) var codexLimits: LimitsSnapshot?
+    @Published private(set) var antigravityLimits: LimitsSnapshot?
+    @Published private(set) var antigravityLimitsState: LimitsState = .estimated(reason: "not fetched yet")
 
     var snapshot: UsageSnapshot? {
         switch selectedAgent {
@@ -48,7 +50,7 @@ final class UsageStore: ObservableObject {
         switch selectedAgent {
         case .claude:      return claudeLimits
         case .codex:       return codexLimits
-        case .antigravity: return nil
+        case .antigravity: return antigravityLimits
         }
     }
 
@@ -56,10 +58,12 @@ final class UsageStore: ObservableObject {
         switch selectedAgent {
         case .claude:      return claudeLimitsState
         case .codex:       return codexLimits != nil ? .live : .estimated(reason: "no Codex sessions found")
-        case .antigravity: return .estimated(reason: "no live limits for Antigravity")
+        case .antigravity: return antigravityLimitsState
         }
     }
     @Published private(set) var menuBarTitle: String = "--"
+    @Published private(set) var menuBarUrgency: UsageStatus = .safe
+    @Published var requestedTab: AppTab? = nil
     @Published private(set) var isRefreshing = false
     @Published private(set) var lastRefreshAt: Date?
     @Published private(set) var settings: AppSettings
@@ -68,10 +72,14 @@ final class UsageStore: ObservableObject {
     private let codexScanner = CodexScanner()
     private let antigravityScanner = AntigravityScanner()
     private let limitsProvider: LimitsProvider
+    private let antigravityLimitsProvider: LimitsProvider
     private let notifier = Notifier()
     private let settingsManager = SettingsManager.shared
+    private let claudeLimitsCacheURL: URL = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".conductoragentwatch/claude-limits-cache.json")
 
     private var watcher: FileWatcher?
+    private var lastClaudeEntriesCount: Int = 0
     private var fallbackTimer: Timer?
     private var limitsTimer: Timer?
     private var alternateTimer: Timer?
@@ -79,7 +87,9 @@ final class UsageStore: ObservableObject {
 
     private var usageTaskRunning = false
     private var limitsTaskRunning = false
+    private var antigravityLimitsTaskRunning = false
     private var limitsBackoffUntil = Date.distantPast
+    private var antigravityLimitsBackoffUntil = Date.distantPast
 
     /// Last two five-hour utilization readings, used for the slope-based
     /// "you'll hit the limit at HH:mm" prediction.
@@ -91,9 +101,22 @@ final class UsageStore: ObservableObject {
         .antigravity: .idle
     ]
 
-    init(limitsProvider: LimitsProvider = OAuthLimitsProvider()) {
+    init(
+        limitsProvider: LimitsProvider = OAuthLimitsProvider(),
+        antigravityLimitsProvider: LimitsProvider = AntigravityLimitsProvider()
+    ) {
         self.limitsProvider = limitsProvider
+        self.antigravityLimitsProvider = antigravityLimitsProvider
         self.settings = settingsManager.load()
+
+        // Restore recent cached Claude live limits so a restart during a 429
+        // still shows accurate live 5h/7d gauges immediately.
+        if let cached = Self.loadCachedLimits(from: claudeLimitsCacheURL),
+           Date().timeIntervalSince(cached.fetchedAt) < 30 * 60,
+           !(cached.fiveHour?.isExpired() ?? false) {
+            self.claudeLimits = cached
+            self.claudeLimitsState = .live
+        }
     }
 
     // MARK: - Lifecycle
@@ -101,6 +124,7 @@ final class UsageStore: ObservableObject {
     func start() {
         refreshUsage()
         refreshLimits(force: true)
+        refreshAntigravityLimits(force: true)
 
         var watchPaths = UsageDataSource.discoverRoots().map(\.path)
         let fm = FileManager.default
@@ -142,8 +166,13 @@ final class UsageStore: ObservableObject {
         }
 
         limitsTimer?.invalidate()
+        // Poll Antigravity every 2m (local agy CLI, zero rate-limit risk) and
+        // Claude at most every 10m (respecting Anthropic's strict /api/oauth/usage limits).
         limitsTimer = Timer.scheduledTimer(withTimeInterval: 120, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.refreshLimits() }
+            Task { @MainActor [weak self] in
+                self?.refreshLimits()
+                self?.refreshAntigravityLimits()
+            }
         }
 
         alternateTimer?.invalidate()
@@ -160,12 +189,15 @@ final class UsageStore: ObservableObject {
 
     private func fileActivityDetected() {
         refreshUsage()
-        // Server-side Claude usage likely moved too; refresh limits if the Claude cache is stale-ish.
-        if let fetched = claudeLimits?.fetchedAt, Date().timeIntervalSince(fetched) > 30 {
-            refreshLimits()
-        } else if claudeLimits == nil {
-            refreshLimits()
+        // Refresh Antigravity live limits via local `agy /usage` if older than 30s.
+        if let fetched = antigravityLimits?.fetchedAt, Date().timeIntervalSince(fetched) > 30 {
+            refreshAntigravityLimits()
+        } else if antigravityLimits == nil {
+            refreshAntigravityLimits()
         }
+        // Note: Claude live limits are refreshed inside refreshUsage() ONLY when
+        // Claude's own transcript entry count actually increased, preventing
+        // Antigravity/Codex activity from triggering Claude 429 rate limits.
     }
 
     // MARK: - Refresh
@@ -197,6 +229,12 @@ final class UsageStore: ObservableObject {
             self.codexLimits         = codexResult.limits
             self.antigravitySnapshot = agi
             
+            let claudeChanged = snap.totalEntries != self.lastClaudeEntriesCount && self.lastClaudeEntriesCount > 0
+            self.lastClaudeEntriesCount = snap.totalEntries
+            if claudeChanged {
+                self.refreshLimits(minAge: 180)
+            }
+            
             let newActivities = [claudeActivity, codexActivity, agiActivity]
             self.activities = newActivities
             self.processActivityTransitions(newActivities: newActivities)
@@ -225,12 +263,13 @@ final class UsageStore: ObservableObject {
         }
     }
 
-    func refreshLimits(force: Bool = false) {
+    func refreshLimits(force: Bool = false, minAge: TimeInterval = 10 * 60) {
         guard !limitsTaskRunning else { return }
         let now = Date()
         if !force {
             if now < limitsBackoffUntil { return }
-            if let fetched = claudeLimits?.fetchedAt, now.timeIntervalSince(fetched) < 110 { return }
+            // Anthropic aggressively rate-limits /api/oauth/usage; keep background polls >= minAge apart.
+            if let fetched = claudeLimits?.fetchedAt, now.timeIntervalSince(fetched) < minAge { return }
         }
         limitsTaskRunning = true
         Task {
@@ -239,6 +278,7 @@ final class UsageStore: ObservableObject {
                 self.claudeLimits = snap
                 self.claudeLimitsState = .live
                 self.limitsBackoffUntil = .distantPast
+                Self.saveCachedLimits(snap, to: self.claudeLimitsCacheURL)
                 if let fiveHour = snap.fiveHour {
                     self.fiveHourHistory.append((snap.fetchedAt, fiveHour.utilization))
                     if self.fiveHourHistory.count > 2 {
@@ -260,11 +300,13 @@ final class UsageStore: ObservableObject {
                 case .unauthorized:
                     self.claudeLimitsState = .estimated(reason: error.description)
                     self.limitsBackoffUntil = Date().addingTimeInterval(15 * 60)
-                case .rateLimited:
+                case .rateLimited(let retryAfter):
                     if !hasFreshLiveCache {
                         self.claudeLimitsState = .estimated(reason: error.description)
                     }
-                    self.limitsBackoffUntil = Date().addingTimeInterval(10 * 60)
+                    // Respect Retry-After but enforce at least a 10-minute cooldown (handles server Retry-After: 0 glitches).
+                    let wait = max(10 * 60, retryAfter ?? 0)
+                    self.limitsBackoffUntil = Date().addingTimeInterval(wait)
                 case .noCredentials:
                     self.claudeLimitsState = .estimated(reason: error.description)
                     self.limitsBackoffUntil = Date().addingTimeInterval(10 * 60)
@@ -285,10 +327,46 @@ final class UsageStore: ObservableObject {
         }
     }
 
+    private static func saveCachedLimits(_ snapshot: LimitsSnapshot, to url: URL) {
+        guard let data = try? JSONEncoder().encode(snapshot) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    private static func loadCachedLimits(from url: URL) -> LimitsSnapshot? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(LimitsSnapshot.self, from: data)
+    }
+
+    func refreshAntigravityLimits(force: Bool = false) {
+        guard !antigravityLimitsTaskRunning else { return }
+        let now = Date()
+        if !force {
+            if now < antigravityLimitsBackoffUntil { return }
+            if let fetched = antigravityLimits?.fetchedAt, now.timeIntervalSince(fetched) < 60 { return }
+        }
+        antigravityLimitsTaskRunning = true
+        Task {
+            do {
+                let snap = try await antigravityLimitsProvider.fetch()
+                self.antigravityLimits = snap
+                self.antigravityLimitsState = .live
+                self.antigravityLimitsBackoffUntil = .distantPast
+            } catch {
+                if self.antigravityLimits == nil {
+                    self.antigravityLimitsState = .estimated(reason: error.localizedDescription)
+                }
+                self.antigravityLimitsBackoffUntil = Date().addingTimeInterval(5 * 60)
+            }
+            self.antigravityLimitsTaskRunning = false
+            self.didUpdate()
+        }
+    }
+
     func manualRefresh() {
         ClaudeCredentials.resetNegativeCache()
         refreshUsage()
         refreshLimits(force: true)
+        refreshAntigravityLimits(force: true)
     }
 
     private func didUpdate() {
@@ -322,16 +400,40 @@ final class UsageStore: ObservableObject {
         settings.tokenLimit(for: selectedAgent, observedMaxBlockTokens: snapshot?.maxBlockTokens ?? 0)
     }
 
-    /// Five-hour window utilization in percent: server-truth when available,
-    /// otherwise estimated from the active block vs the plan token limit.
-    func fiveHourUtilization(now: Date = Date()) -> (value: Double, isLive: Bool)? {
-        if limitsState.isLive, let window = limits?.fiveHour {
+    /// Five-hour window utilization in percent for a specific agent: server-truth
+    /// when available, otherwise estimated from the active block vs plan limit.
+    func fiveHourUtilization(for agent: AIAgent, now: Date = Date()) -> (value: Double, isLive: Bool)? {
+        let agentSnap: UsageSnapshot?
+        let agentLimits: LimitsSnapshot?
+        let isLive: Bool
+
+        switch agent {
+        case .claude:
+            agentSnap = claudeSnapshot
+            agentLimits = claudeLimits
+            isLive = claudeLimitsState.isLive
+        case .codex:
+            agentSnap = codexSnapshot
+            agentLimits = codexLimits
+            isLive = codexLimits != nil
+        case .antigravity:
+            agentSnap = antigravitySnapshot
+            agentLimits = antigravityLimits
+            isLive = antigravityLimitsState.isLive
+        }
+
+        if isLive, let window = agentLimits?.fiveHour {
             return (window.effectiveUtilization(at: now), true)
         }
-        guard let snap = snapshot else { return nil }
+        guard let snap = agentSnap else { return nil }
         guard let block = snap.activeBlock else { return (0, false) }
-        let limit = max(localTokenLimit, 1)
+        let limit = max(settings.tokenLimit(for: agent, observedMaxBlockTokens: snap.maxBlockTokens), 1)
         return (min(100, Double(block.totalTokens) / Double(limit) * 100), false)
+    }
+
+    /// Five-hour window utilization in percent for the selected agent.
+    func fiveHourUtilization(now: Date = Date()) -> (value: Double, isLive: Bool)? {
+        fiveHourUtilization(for: selectedAgent, now: now)
     }
 
     /// Local estimation gauge fallback when server data is missing.
@@ -395,29 +497,53 @@ final class UsageStore: ObservableObject {
 
     private func updateMenuBarTitle() {
         menuBarTitle = computeMenuBarTitle()
+        if settings.menuBarShowAllAgents {
+            let maxUtil = AIAgent.allCases
+                .compactMap { fiveHourUtilization(for: $0)?.value }
+                .max() ?? 0
+            menuBarUrgency = UsageStatus(percentage: maxUtil)
+        } else {
+            let util = fiveHourUtilization()?.value ?? 0
+            menuBarUrgency = UsageStatus(percentage: util)
+        }
     }
 
     private func computeMenuBarTitle() -> String {
+        if settings.menuBarShowAllAgents {
+            let showCost = settings.menuBarDisplayMode == .cost ||
+                (settings.menuBarDisplayMode == .alternate && alternateShowsCost)
+            return AIAgent.allCases.map { agent in
+                let metric = showCost ? costTitle(for: agent) : percentageTitle(for: agent)
+                return "\(agent.abbreviation) \(metric)"
+            }.joined(separator: " · ")
+        }
+
         let metric: String
         switch settings.menuBarDisplayMode {
         case .percentage:
-            metric = percentageTitle()
+            metric = percentageTitle(for: selectedAgent)
         case .cost:
-            metric = costTitle()
+            metric = costTitle(for: selectedAgent)
         case .alternate:
-            metric = alternateShowsCost ? costTitle() : percentageTitle()
+            metric = alternateShowsCost ? costTitle(for: selectedAgent) : percentageTitle(for: selectedAgent)
         }
         return "\(selectedAgent.abbreviation): \(metric)"
     }
 
-    private func percentageTitle() -> String {
-        guard let (value, _) = fiveHourUtilization() else { return "--" }
+    private func percentageTitle(for agent: AIAgent) -> String {
+        guard let (value, _) = fiveHourUtilization(for: agent) else { return "--" }
         let warning = value >= 90 ? " ⚠" : ""
         return "\(Int(value.rounded()))%\(warning)"
     }
 
-    private func costTitle() -> String {
-        guard let snap = snapshot else { return "--" }
+    private func costTitle(for agent: AIAgent) -> String {
+        let snap: UsageSnapshot?
+        switch agent {
+        case .claude:      snap = claudeSnapshot
+        case .codex:       snap = codexSnapshot
+        case .antigravity: snap = antigravitySnapshot
+        }
+        guard let snap else { return "--" }
         let cost: Double
         switch settings.menuBarCostSource {
         case .today: cost = snap.todayCost
