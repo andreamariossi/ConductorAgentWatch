@@ -1,7 +1,7 @@
 import Foundation
 
 /// One server-side rate-limit window (e.g. the 5-hour session window).
-struct LimitWindow: Identifiable, Codable, Equatable {
+struct LimitWindow: Identifiable {
     /// Raw key from the API response, e.g. "five_hour", "seven_day", "seven_day_opus".
     let key: String
     let label: String
@@ -23,7 +23,7 @@ struct LimitWindow: Identifiable, Codable, Equatable {
     }
 }
 
-struct LimitsSnapshot: Codable, Equatable {
+struct LimitsSnapshot {
     let windows: [LimitWindow]
     let fetchedAt: Date
 
@@ -37,7 +37,7 @@ struct LimitsSnapshot: Codable, Equatable {
     /// The most relevant model-specific weekly window, when present.
     var modelSpecificWeekly: LimitWindow? {
         for key in ["seven_day_opus", "seven_day_sonnet"] {
-            if let w = window(key: key), w.utilization > 0 || w.resetsAt != nil || w.label.contains("Claude/GPT") {
+            if let w = window(key: key), w.utilization > 0 || w.resetsAt != nil {
                 return w
             }
         }
@@ -48,7 +48,7 @@ struct LimitsSnapshot: Codable, Equatable {
 enum LimitsError: Error, CustomStringConvertible {
     case noCredentials
     case unauthorized
-    case rateLimited(retryAfter: TimeInterval?)
+    case rateLimited
     case badStatus(Int)
     case badResponse(String)
     case network(String)

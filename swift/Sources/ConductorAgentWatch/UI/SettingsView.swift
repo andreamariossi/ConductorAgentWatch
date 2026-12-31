@@ -75,16 +75,6 @@ struct SettingsView: View {
                 }
                 .font(.firaCode(11))
             }
-
-            Divider().background(Color.neutral700.opacity(0.3))
-
-            Toggle(isOn: showAllAgentsBinding) {
-                Text("Show all agents (CL · CX · AG)")
-                    .font(.firaCode(11))
-                    .foregroundStyle(Color.neutral100)
-            }
-            .toggleStyle(.switch)
-            .tint(store.selectedAgent.primaryColor)
         }
         .warmCard()
     }
@@ -227,17 +217,6 @@ struct SettingsView: View {
             set: { newValue in
                 var s = store.settings
                 s.menuBarCostSource = newValue
-                store.updateSettings(s)
-            }
-        )
-    }
-
-    private var showAllAgentsBinding: Binding<Bool> {
-        Binding(
-            get: { store.settings.menuBarShowAllAgents },
-            set: { newValue in
-                var s = store.settings
-                s.menuBarShowAllAgents = newValue
                 store.updateSettings(s)
             }
         )

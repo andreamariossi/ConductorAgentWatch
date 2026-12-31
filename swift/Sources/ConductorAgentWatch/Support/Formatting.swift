@@ -63,14 +63,11 @@ enum Format {
         return String(format: "$%.2f", usd)
     }
 
-    /// "5d 23h" / "2h 14m" / "34m"
+    /// "2h 14m" / "34m"
     static func duration(_ interval: TimeInterval) -> String {
         let minutes = max(0, Int(interval / 60))
-        let totalHours = minutes / 60
-        let d = totalHours / 24
-        let h = totalHours % 24
+        let h = minutes / 60
         let m = minutes % 60
-        if d > 0 { return "\(d)d \(h)h" }
         if h > 0 { return "\(h)h \(m)m" }
         return "\(m)m"
     }

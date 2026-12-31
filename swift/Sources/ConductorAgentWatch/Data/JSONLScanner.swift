@@ -14,7 +14,7 @@ import Foundation
 ///   shrank or was replaced (different file identity) it is re-parsed from
 ///   scratch. Unchanged files reuse cached entries.
 actor UsageDataSource {
-    struct PendingEntry {
+    private struct PendingEntry {
         let dedupKey: String
         let entry: UsageEntry
     }
@@ -213,7 +213,7 @@ actor UsageDataSource {
     /// Parses complete lines in `data` starting at byte `from`. Returns parsed entries
     /// and the offset just past the last newline (a partial trailing line is left for
     /// the next scan).
-    static func parseEntries(in data: Data, from start: Int) -> ([PendingEntry], consumed: Int) {
+    private static func parseEntries(in data: Data, from start: Int) -> ([PendingEntry], consumed: Int) {
         guard start < data.count else { return ([], start) }
 
         // Pass 1: collect ranges of candidate lines (containing the assistant marker).

@@ -38,25 +38,18 @@ enum PricingTable {
         "claude-3-sonnet": ModelPrice(input: 3e-06, output: 1.5e-05, cacheCreation: 3.75e-06, cacheRead: 3e-07),
         "claude-3-haiku": ModelPrice(input: 2.5e-07, output: 1.25e-06, cacheCreation: 3e-07, cacheRead: 3e-08),
         
-        // Gemini Models (cached input ~10% of base input)
-        "gemini-4-neon": ModelPrice(input: 1.25e-06, output: 1e-05, cacheCreation: 0, cacheRead: 1.25e-07),
-        "gemini-4-carbon": ModelPrice(input: 1.25e-06, output: 1e-05, cacheCreation: 0, cacheRead: 1.25e-07),
-        "gemini-4-hydrogen": ModelPrice(input: 1.25e-06, output: 1e-05, cacheCreation: 0, cacheRead: 1.25e-07),
-        "gemini-4-helium": ModelPrice(input: 7.5e-08, output: 3e-07, cacheCreation: 0, cacheRead: 7.5e-09),
-        "gemini-4": ModelPrice(input: 1.25e-06, output: 1e-05, cacheCreation: 0, cacheRead: 1.25e-07),
-        "gemini-3.8-pro": ModelPrice(input: 1.25e-06, output: 1e-05, cacheCreation: 0, cacheRead: 1.25e-07),
-        "gemini-3.8-flash": ModelPrice(input: 7.5e-08, output: 3e-07, cacheCreation: 0, cacheRead: 7.5e-09),
-        "gemini-3.5-pro": ModelPrice(input: 1.25e-06, output: 1e-05, cacheCreation: 0, cacheRead: 1.25e-07),
-        "gemini-3.5-flash": ModelPrice(input: 7.5e-08, output: 3e-07, cacheCreation: 0, cacheRead: 7.5e-09),
-        "gemini-2.5-pro": ModelPrice(input: 1.25e-06, output: 1e-05, cacheCreation: 0, cacheRead: 1.25e-07),
-        "gemini-2.5-flash": ModelPrice(input: 7.5e-08, output: 3e-07, cacheCreation: 0, cacheRead: 7.5e-09),
+        // Gemini Models
+        "gemini-3.5-pro": ModelPrice(input: 1.25e-06, output: 1e-05, cacheCreation: 0, cacheRead: 0),
+        "gemini-3.5-flash": ModelPrice(input: 7.5e-08, output: 3e-07, cacheCreation: 0, cacheRead: 0),
+        "gemini-2.5-pro": ModelPrice(input: 1.25e-06, output: 1e-05, cacheCreation: 0, cacheRead: 0),
+        "gemini-2.5-flash": ModelPrice(input: 7.5e-08, output: 3e-07, cacheCreation: 0, cacheRead: 0),
 
-        // OpenAI Models (cached input ~10% of base input)
-        "gpt-5.6": ModelPrice(input: 2.5e-06, output: 1e-05, cacheCreation: 0, cacheRead: 2.5e-07),
-        "gpt-5.5": ModelPrice(input: 2.5e-06, output: 1e-05, cacheCreation: 0, cacheRead: 2.5e-07),
-        "gpt-5.4": ModelPrice(input: 2.5e-06, output: 1e-05, cacheCreation: 0, cacheRead: 2.5e-07),
-        "gpt-4o": ModelPrice(input: 2.5e-06, output: 1e-05, cacheCreation: 0, cacheRead: 2.5e-07),
-        "gpt-4o-mini": ModelPrice(input: 1.5e-07, output: 6e-07, cacheCreation: 0, cacheRead: 1.5e-08),
+        // OpenAI Models
+        "gpt-5.6": ModelPrice(input: 2.5e-06, output: 1e-05, cacheCreation: 0, cacheRead: 0),
+        "gpt-5.5": ModelPrice(input: 2.5e-06, output: 1e-05, cacheCreation: 0, cacheRead: 0),
+        "gpt-5.4": ModelPrice(input: 2.5e-06, output: 1e-05, cacheCreation: 0, cacheRead: 0),
+        "gpt-4o": ModelPrice(input: 2.5e-06, output: 1e-05, cacheCreation: 0, cacheRead: 0),
+        "gpt-4o-mini": ModelPrice(input: 1.5e-07, output: 6e-07, cacheCreation: 0, cacheRead: 0),
     ]
 
     /// Longest-prefix lookup. Returns nil for unknown models.
